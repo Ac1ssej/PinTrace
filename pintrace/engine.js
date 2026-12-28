@@ -1,0 +1,82 @@
+'use strict';
+const PinTrace = (() => {
+  const order = (a,b) => a < b ? -1 : a > b ? 1 : 0;
+  function parse(text, label) {
+    const nets = new Map(), pins = new Map();
+    let state='outside', name, line=0;
+    const fail = msg => { throw new Error(label+' · 第 '+line+' 行 · '+msg); };
+    for (const raw of text.split(/\r\n?|\n/)) {
+      line++;
+      const s=raw.trim();
+      if (!s) continue;
+      if (/[\x00\uFFFD]/.test(s)) fail('无法解码，请使用 UTF-8 网表');
+      if (state==='component') {
+        if (s===']') state='outside';
+        else if (['[','(',')'].includes(s)) fail('器件块格式错误');
+      } else if (state==='outside') {
+        if (s==='[') state='component';
+        else if (s==='(') state='name';
+        else fail('需要 Protel2 的 ( 网络块或 [ 器件块');
+      } else if (state==='name') {
+        if (['[',']','(',')'].includes(s) || nets.has(s)) fail('网络名缺失或重复 '+s);
+        name=s;
+        nets.set(name,[]);
+        state='pins';
+      } else if (s===')') {
+        if (!nets.get(name).length) fail('空网络 '+name);
+        state='outside';
+      } else {
+        const p=s.split(/\s+/,1)[0];
+        if (!/^[A-Za-z0-9_.$]+-[A-Za-z0-9_.$]+$/.test(p)) fail('无法识别位号-引脚 '+p);
+        if (pins.has(p)) fail(p+' 重复，首次出现在 '+pins.get(p));
+        pins.set(p,name);
+        nets.get(name).push(p);
+      }
+    }
+    if (state!=='outside') fail('存在未闭合的块');
+    if (!nets.size) fail('没有网络');
+    for (const group of nets.values()) group.sort(order);
+    return {nets,pins};
+  }
+  function project(from,to) {
+    const result=[];
+    for (const name of [...from.nets.keys()].sort(order)) {
+      const parts=new Map();
+      for (const p of from.nets.get(name)) {
+        const n=to.pins.get(p);
+        if (n===undefined) continue;
+        if (!parts.has(n)) parts.set(n,[]);
+        parts.get(n).push(p);
+      }
+      if (parts.size>1) result.push({name, groups:[...parts].map(([net,pins])=>({net,pins}))});
+    }
+    return result;
+  }
+  function compare(oldText,newText) {
+    const a=parse(oldText,'基准版'), b=parse(newText,'新版');
+    const splits=project(a,b), merges=project(b,a);
+    const missing=(x,y)=>[...x.pins.keys()].filter(p=>!y.pins.has(p)).sort(order)
+      .map(pin=>({pin,net:x.pins.get(pin)}));
+    const added=missing(b,a), removed=missing(a,b);
+    const renames=[], moved=[];
+    for (const before of [...a.nets.keys()].sort(order)) {
+      const pins=a.nets.get(before);
+      const after=b.pins.get(pins[0]);
+      if (after!==undefined && b.nets.get(after).length===pins.length &&
+          pins.every(p=>b.pins.get(p)===after)) {
+        if (before!==after) renames.push({before,after,pins});
+      } else {
+        for (const pin of pins) {
+          const target=b.pins.get(pin);
+          if (target!==undefined && target!==before) moved.push({pin,before,after:target});
+        }
+      }
+    }
+    const changed=!!(splits.length || merges.length || added.length || removed.length);
+    const status=changed?'changed':renames.length?'renamed':'same';
+    return {status, oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
+      splits,merges,added,removed,renames,moved};
+  }
+  return {compare};
+})();
+if (typeof module!=='undefined') module.exports=PinTrace;
