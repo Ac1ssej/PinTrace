@@ -1,0 +1,46 @@
+"""Optional local smoke tests in an isolated Chromium profile. No packages."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import shutil, subprocess, sys, os
+
+root = Path(__file__).resolve().parent
+browser = sys.argv[1] if len(sys.argv)>1 else os.path.join(
+    os.environ.get('PROGRAMFILES', ''), 'Google', 'Chrome', 'Application', 'chrome.exe')
+with TemporaryDirectory() as work:
+    d = Path(work)
+    for n in ('engine.js','samples.js','ui.js'):
+        shutil.copy(root / n,d / n)
+    html = (root/'index.html').read_text(encoding='utf8')
+    (d/'smoke.html').write_text(html.replace('</html>', '<script src="smoke.js"></script></html>'), encoding='utf8')
+    (d/'smoke.js').write_text("""
+    const check=(ok,tag)=>{ if(!ok) throw Error(tag) };
+    check(document.body.innerText.includes('J1-3') && last.moved.length===2,'swap');
+    for(const [key,status] of [['merged','changed'],['renamed','renamed'],['base','same']]){
+      document.querySelector('[data-case='+key+']').click();
+      check(last.status===status,key);
+    }
+    fields[0].value='bad';
+    fields[0].dispatchEvent(new Event('input'));
+    check(last===null && byId('save').disabled && !byId('report').children.length,'reset');
+    buttons[0].click();
+    source[0]='file';
+    render();
+    check(last===null,'no mixed demo and file');
+    source[1]='file';
+    render();
+    check(last.moved.length===2,'files');
+    for(const width of [375,1100]){
+      document.querySelector('main').style.width=width+'px';
+      const m=document.querySelector('main');
+      check(m.scrollWidth<=m.clientWidth+1,'overflow');
+    }
+    document.body.dataset.smoke='passed';
+    """, encoding='utf8')
+    url = (d/'smoke.html').as_uri()
+    result = subprocess.run([browser,'--headless','--no-first-run','--disable-background-networking',
+        '--disable-extensions','--disable-gpu','--user-data-dir='+str(d/'profile'),
+        '--dump-dom',url],capture_output=True,timeout=35,check=True)
+    if b'data-smoke="passed"' not in result.stdout:
+        print(result.stderr[-850:],result.stdout[-1300:])
+        sys.exit(1)
+    print('Browser smoke passed: demos, malformed input, mixed-source guard, rerender, widths.')

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>PinTrace · 改板复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#162e32;background:#f4f5ef;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main,nav{width:min(1080px,91%);margin:auto}nav,.line,.tabs,.edge{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{background:#102f30;color:white}nav{padding:18px 0}strong{font:700 23px Consolas,monospace}i{font-style:normal;color:#c3ea70}
+nav span,.kicker{font:13px Consolas,monospace;letter-spacing:1.5px;color:#b9d3ca}
+main{padding:29px 0}h1{font-size:clamp(27px,4vw,40px);letter-spacing:-1px;line-height:1.2;margin:6px 0 10px}p{margin:5px 0;color:#526764}
+button,.upload{font:inherit;background:#fff;border:1px solid #c7d1ca;border-radius:8px;padding:8px 15px;color:inherit;cursor:pointer}
+button:hover,.upload:hover{border-color:#107962}button[aria-pressed=true],.primary{background:#145d51;color:white;border-color:#145d51}
+.tabs{justify-content:flex-start;margin:22px 0 12px;gap:8px}
+.inputs,.stats,.pair{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.uploadbox{background:white;border:1px solid #d2dbd6;padding:14px 17px;border-radius:12px;min-width:0}
+.upload{font-size:13px;padding:3px 10px;position:relative;overflow:hidden}.upload:focus-within{outline:2px solid #145d51}
+input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+textarea{font:14px/1.45 Consolas,monospace;width:100%;height:145px;resize:vertical;border:none;background:#f5f7f3;padding:10px;margin-top:10px}
+summary{cursor:pointer;font-size:14px;color:#385a55}details{margin-top:6px}
+.status{padding:18px 21px;background:#153d39;color:white;border-radius:12px;margin:18px 0 12px}.status p{color:#cedeD7}
+.status b{font-size:20px;color:#c6ef83}.changed b{color:#ffd19e}.error{background:#792e26}.error b{color:white}
+.stats{grid-template-columns:repeat(4,1fr);gap:10px}.stats div,article{border:1px solid #dae0d9;border-radius:10px;background:white;padding:14px 18px}
+.stats b{font:700 25px Consolas,monospace;margin-right:10px;color:#116651}
+h2{font-size:17px;margin:0 0 8px}article{margin-top:12px;min-width:0}
+.edge{border-top:1px solid #e4e7e2;padding:9px 0;justify-content:flex-start;overflow-wrap:anywhere}
+code{font:bold 15px Consolas,monospace;background:#edf2ed;border-radius:4px;padding:5px 9px;overflow-wrap:anywhere}
+.edge span{color:#49665f;overflow-wrap:anywhere;white-space:pre-wrap}
+footer{font-size:13px;color:#526764;margin:22px 0}button:disabled{opacity:.45;cursor:auto}
+@media(max-width:660px){.inputs,.pair{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.tabs button{padding:7px 9px;font-size:14px}nav span{font-size:11px}.status b{font-size:17px}.upload{padding:5px}}
+</style>
+<header><nav><strong><i>⌁</i> PinTrace</strong><span>PROTEL2 / 本机离线分析</span></nav></header>
+<main>
+<h1>改板后，哪些引脚换了连接？</h1>
+<p>选择两份嘉立创 EDA 的 Protel2 网表，或先试一组模拟数据。文件只在本机处理。</p>
+<div class="tabs" id="cases"><b>演示</b><button data-case="swap">串口对调</button><button data-case="merged">电源网合并</button><button data-case="renamed">仅改名</button><button data-case="base">无变化</button></div>
+<div class="inputs">
+<section class="uploadbox"><div class="line"><b>01　基准版</b><label class="upload">打开文件<input type="file" aria-label="打开基准版"></label></div><details><summary>模拟数据</summary><textarea spellcheck="false" aria-label="基准网表"></textarea></details></section>
+<section class="uploadbox"><div class="line"><b>02　新版</b><label class="upload">打开文件<input type="file" aria-label="打开新版"></label></div><details><summary>模拟数据</summary><textarea spellcheck="false" aria-label="新版网表"></textarea></details></section>
+</div>
+<div class="line status" id="banner" aria-live="polite"><div><b id="summary"></b><p id="desc"></p></div><button id="save" disabled>导出 JSON ↓</button></div>
+<div id="report"></div>
+<footer>仅比较显式连接。位号重排、器件替换和网络改名均需结合原理图复核。结果不能替代 DRC 或电气安全检查。<br>PinTrace　/　技术验证版　·　演示网表为手写样例</footer>
+</main>
+<script src="engine.js"></script><script src="samples.js"></script><script src="ui.js"></script></html>
