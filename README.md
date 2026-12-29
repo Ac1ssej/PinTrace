@@ -1,70 +1,90 @@
-# PinTrace · 嘉立创 EDA 接口保护与改板复核
+# PinTrace · 嘉立创 EDA 改板复核
 
 #嘉立创EDA AI生态热身赛
 
-用来核对改板时哪些变化符合计划、哪些影响了已约定的接口。支持嘉立创 EDA 专业版文件夹工程 pcb 目录下的 .epcb2 板文件和导出的 Protel2 网表。请选具体的板文件，不要选 .eprj3 索引。程序只读文件，按位号和脚号比较网络归属。
+改板时只想给 TX 加一个测试点，怎样确认原有接口没被误改？PinTrace 从原理图和 PCB 读取引脚连接，区分计划内的新增和意外换线。在有走线的板文件中，还会核对**焊盘声明的网名**与**落在焊盘中心的走线端点网名**，标出坐标和源文件行号。
 
-**状态**　技术验证版。已读取 RA6E2 四个板文件与 H610 主板样例，详见[工程实测与复现](pintrace/VALIDATION.md)。编辑器 CLI 仅做模拟测试，未完成实机验收，尚未报名。开发过程有 AI 辅助。
+面向硬件开发者、板卡评审人员和 AI 改板流程。工具生态赛道，开发过程有 AI 辅助。运行时不依赖模型、云端账号或付费 API。浏览器比较在本地进行。CLI 联动依赖嘉立创专业版。
 
-## 立即试用
+## 60 秒试用
 
-解压后双击 [pintrace/index.html](pintrace/index.html)。网页无需服务器，演示用手写数据，分析在本地完成。
+双击 [pintrace/index.html](pintrace/index.html)，无需安装软件或启动服务器。
 
-1. 点“仅新增测试点”。保护 J1，允许 TP1-1 接入 TX，保护检查通过，全板差异仍会列出新增点。
-2. 点“新增测试点 + 误换线”。同样的规则下，J1-3、J1-4 换线被拦下，测试点仍标为符合计划。
-3. 两边各打开一个自己的文件，输入要保护的器件或脚号。保护项会锁定原网络名称和同网引脚，纯改名也会触发保护。两栏留空时只比较已连接的引脚。
+1. 打开“焊盘与走线”，选中 J1-3，切换基准版与新版。两边网络数都没变，焊盘网名与原走线却出现冲突。鼠标滚轮缩放、拖动平移，点击“定位”放大。
+2. 选“按计划新增”。锁定 J1，允许 TP1-1 接入 TX，保护通过，报告仍显示新增引脚。
+3. 选“测试点 + 误换线”。同一规则接受新增测试点，指出 J1-3、J1-4 意外换线。
+4. 点“导入工程 / 配置保护”，选择两版 .epcb2 或 Protel2 .net，填入器件位号或脚号。板文件在文件夹工程的 pcb 目录里，请勿选择 .eprj3 索引。右侧可按位号搜焊盘，导出 JSON 保留结果。
 
-允许项必须是基准版未出现的新引脚，格式如 TP1-1=TX，且 TX 必须在保护范围内。允许项不要求一定新增。保护通过只代表选中范围满足条件，未保护的网络仍可能有变化。空网络引脚只在板文件中可见，若锁定它们而新版未提供记录，会要求复核。
+内置演示是合成数据，板图为位置示意。真实工程可用以下方式复现。第三方样例不随代码分发。
 
-## 命令行复现
+## 三种运行方式
 
-使用 Node.js 22 或 24，无第三方依赖。以下命令从仓库根目录运行，先进入子目录。命令行输出 JSON，退出码用于自动化检查。
+从仓库根目录执行。Node.js 24 实测，无 npm 安装步骤。下载公开样例及运行可选的浏览器测试需要 Python 3.10+。
+
+### 1. 本地差异和保护检查
 
 ```powershell
-cd pintrace
-node --test tests.js capture.test.js pcb.test.js guard.test.js
-node cli.js examples/base.net examples/planned.net --protect J1 --allow TP1-1=TX
-node cli.js examples/base.net examples/mixed.net --protect J1 --allow TP1-1=TX
-node cli.js examples/base.net examples/swap.net
-node cli.js examples/base.net examples/merged.net
-node cli.js examples/base.net examples/renamed.net
-node cli.js examples/base.net examples/base.net
+node pintrace/cli.js pintrace/examples/base.net pintrace/examples/planned.net --protect J1 --allow TP1-1=TX
+node pintrace/cli.js pintrace/examples/base.net pintrace/examples/mixed.net --protect J1 --allow TP1-1=TX
+node pintrace/cli.js pintrace/examples/base.net pintrace/examples/merged.net
+node pintrace/cli.js pintrace/examples/base.net pintrace/examples/renamed.net
+node pintrace/cli.js pintrace/examples/base.net pintrace/examples/base.net
 ```
 
-| 验收项 | 预期与观察方法 | 状态 |
+保护 J1 表示锁定基准中 J1 各脚的网络名和同网引脚集合。也可以用逗号分隔，如 `--protect J1,U2-4`。允许项必须是基准中未出现的新引脚，且指定受保护的网络。允许新增不等于要求新增。保护通过只代表选中范围满足条件，其他差异可查看 JSON 中的 status。
+
+### 2. 复现公开工程中的故障注入
+
+```powershell
+python pintrace/fetch-examples.py
+node pintrace/replay.js .local-check
+node pintrace/experiment.js .local-check
+node pintrace/make-demo.js .local-check/PCB1.epcb2 RA6E2-review.html
+```
+
+下载约 81 MB 的[公开板文件](https://github.com/easyeda/easyeda-viewer/tree/6afb7258e8e46bd636240e8113a48a883f9488f8/samples)并核对摘要。打开生成的 RA6E2-review.html，对照原版和只调换 USB1-5、USB1-6 网名的内存副本。该单页包含第三方样例，仅作本地复现。实测数据和局限见[验证报告](pintrace/VALIDATION.md)。
+
+### 3. 用嘉立创专业版进行原理图与 PCB 交叉验证
+
+Windows 实测版本为 4.1.128，半离线模式。先安装支持 CLI 的[嘉立创专业版](https://lceda.cn/page/download)。第一行获取一份独立测试工程，后续命令会打开并关闭自己创建的后台会话。请使用专用工程副本，编辑器可能自动更新工程元数据。不要在正在编辑的工程上运行。
+
+```powershell
+python pintrace/fetch-examples.py .local-check/run1 --project
+$eda = (Get-Command lceda-pro.exe).Source
+$root = '.local-check/run1/RA6E2'
+node pintrace/project.js "$eda" "$root/RA6E2.eprj3" "$root/sch/Schematic1/P1.esch2" "$root/pcb/PCB2.epcb2" .local-check/run1/after.net USB1
+```
+
+若客户端不在 PATH 中，将 $eda 设成客户端 exe 的实际完整路径。重复测试请换用新目录与未占用的快照文件名。预期结果为 46 个网络、170 个已连接引脚、USB1 的 12 个已列出引脚通过，sessionClosed 为 true。图页用于定位活动原理图，导出范围以客户端实际网表为准。
+
+也可以在已有会话里手动激活原理图，用 `lceda-pro session list` 确认 ID，再执行 `node pintrace/capture.js "$eda" 实际会话ID 新文件.net`。该命令只导出，不关闭已有会话。参阅[官方 CLI 指南](https://prodocs.lceda.cn/cn/api/guide/cli.html)。
+
+## 目标验收表
+
+| 目标 | 复现入口 | 预期结果 |
 |---|---|---|
-| 允许新增 planned | 保护模式退出 0，guard.accepted 列出 TP1-1 | 样例通过 |
-| 混合改动 mixed | 保护模式退出 4，guard.violations 包含 TX 和 RX，完整状态仍为 changed | 样例通过 |
-| 实际板文件 | 见[实测记录](pintrace/VALIDATION.md)，包含一个不支持的样例 | 部分格式支持 |
-| 串口互换 swap | 退出 1，moved 中 J1-3 从 TX 到 RX，J1-4 相反 | 样例通过 |
-| 电源网误合并 merged | 退出 1，merges 中同一个 GND 收入原 3V3 和 GND 的端点 | 样例通过 |
-| 仅改名 renamed | 退出 3，TX 变为 UART_TX，renames 长度 1，无拆分合并 | 样例通过 |
-| 输入一致 base | 退出 0，状态 same | 样例通过 |
-| 异常输入 | 运行 node cli.js examples/base.net engine.js，退出 2，标注错误位置 | 见测试 |
-| 真机采集 | 同步成功后生成可再读取的 .net，异常时不写文件 | 模拟通过，实机待测 |
+| 保留计划内的新增 | planned | 退出 0，accepted 列出 TP1-1 |
+| 阻止夹带换线 | mixed | 退出 4，violations 包含 TX 和 RX |
+| 识别网络意外合并 | merged | 退出 1，GND 合入原 3V3 端点 |
+| 区分改名和连接变化 | renamed | 退出 3，仅 TX 更名为 UART_TX |
+| 排除无变化情况 | base 对 base | 退出 0，same |
+| 错误输入中止 | 把基准文件换成 pintrace/engine.js | 退出 2，报告行号 |
+| 焊盘坐标及走线网名复核 | replay.js | RA6E2 命中 USB1-5、USB1-6，H610 命中 Q135-1 |
+| 实机交叉核对 | project.js | 原理图导出与 PCB2 的已连接端点一致 |
+| 逐引脚变更测试 | experiment.js | 170 次目标变更与 30 次对照，打印逐类统计 |
+| 不支持的记录 | X86-PC 样例 | 对空 PAD_NET 中止，提示兼容性限制 |
 
-指定 --protect 时根据保护结果退出，0 为保护通过，4 为违反规则。未指定时按全板差异退出，0 为相同，1 为连接变化，3 为仅改名。两种模式的输入错误均退出 2。
+退出码 5 表示新版出现端点网名冲突，优先于其他正常比较结果。保护模式只根据端点冲突与保护条件决定是否拦截，普通模式另区分连接变化和改名。退出 2 表示运行或输入失败。若只检查未覆盖的网络，不能由退出码推断整板通过。
 
-可选浏览器检查需要 Python 3.10+ 和 Chrome。运行 `python check-browser.py`，浏览器非默认位置时追加可执行文件完整路径。修改样例后运行 `node build-samples.js` 重新生成网页数据。
-
-## 连接嘉立创 EDA 专业版，待实机验证
-
-参考[嘉立创命令行客户端指南](https://prodocs.lceda.cn/cn/api/guide/cli.html)。先用支持 waitForAllDocsConsistent 的新版客户端，打开自己的测试工程并激活原理图。以下命令在 pintrace 目录执行，示意会话号 12 需换为实际值。
+## 回归测试
 
 ```powershell
-$eda = 'C:\Program Files\lceda-pro\lceda-pro.exe'
-& $eda session list
-node capture.js "$eda" 12 before.net
-# 在编辑器中切换至另一版本，检查会话号和当前原理图
-node capture.js "$eda" 12 after.net
-node cli.js before.net after.net
+node --test pintrace/tests.js pintrace/*.test.js
+python pintrace/check-browser.py
 ```
 
-capture.js 调用 export.js，等画布同步后以 Protel2 导出当前原理图。只写新文件，遇到同名文件即停止。请先核对两份快照中的网络数、位号、页范围，再与编辑器逐项比对。若客户端返回格式不同，保留错误信息用于适配。可直接通过页面载入手工导出的 Protel2 网表。
+浏览器测试默认启动隔离配置的 Chrome，可追加浏览器 exe 的完整路径。修改网表示例后执行 `node pintrace/build-samples.js`。参见[设计与范围](pintrace/DESIGN.md)。
 
-## 边界
+## 使用边界
 
-- 用网络内的位号和脚号集合判断变化，不比较坐标、参数或器件型号。引脚所属网络变化与网络拆分、合并可能描述的是同一次改动。参见[设计说明](pintrace/DESIGN.md)。
-- Protel2 支持以独立括号标明的网络块，忽略方括号器件块。位号和脚号仅支持英文字母、数字、下划线、点和美元符号，中间用单个连字符连接。板文件中同脚同网的多个焊盘合并计数，冲突映射和空 PAD_NET 记录会中止解析。两类输入都要求 UTF-8。
-- 重新编号可能被识别为删除与新增。纯改名仍可能影响外部约束。任何结果都需要对照设计意图复核，不能据此判定电路安全或板卡可投产。
-- 不要将非公开工程、导出物或带个人路径的日志提交到公开仓库。
+仅支持已验证的 UTF-8 Protel2 和部分 .epcb2 记录。位号重排、跨页导出范围改变或器件换型需人工确认。走线检查只取同面、中心距离不超过 0.02 mil 的外层直线或弧线端点。没有端点命中的焊盘没有经过该项验证。板图不覆盖完整铜皮、内层、过孔网络或真实电气连通性。保留原理图评审和 DRC。
