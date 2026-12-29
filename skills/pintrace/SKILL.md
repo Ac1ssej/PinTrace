@@ -1,0 +1,43 @@
+---
+name: pintrace
+description: >
+  Review EasyEDA Pro PCB and Protel2 netlist revisions with PinTrace.
+  Freeze interface and series paths before editing, verify candidate connections,
+  and inspect supported multi-layer copper geometry.
+---
+
+# PinTrace 改板复核
+
+从 PinTrace 仓库根目录运行，使用 Node.js 24。使用工程副本，另存改前板文件或网表。先核对用户想保护的接口、路径及允许修改的范围。原理图和 PCB 同时接反时，两者仍可能互相一致。
+
+## 预览并冻结
+
+以下命令可用仓库内示例复现。实际工作时改用用户指定的路径和规则。
+
+```powershell
+$rule = "保护 J1，允许在 TX 上新增 TP1-1"
+node pintrace/cli.js intent "$rule"
+node pintrace/cli.js trace pintrace/examples/base.net --target J1
+node pintrace/cli.js freeze pintrace/examples/base.net --intent "$rule" --out baseline.contract.json
+```
+
+先展示编译摘要并与用户授权范围核对。遇到不明确的例外请澄清，避免自行放宽。使用已布线 PCB 时可指定 `--require-copper`。冻结文件只允许新建，保留原件以便复查。位号推断的串联路径不能证明器件电气特性。
+
+## 修改后验证
+
+```powershell
+node pintrace/cli.js verify baseline.contract.json pintrace/examples/planned.net
+node pintrace/cli.js verify baseline.contract.json pintrace/examples/mixed.net
+```
+
+第一例应通过，第二例应记录违规及 swaps 中的互换脚对。用 `inspect` 单独检查候选 PCB，用 `diff` 检查改前改后差异。验证时报告保护范围、例外、受影响引脚、网络、坐标和不可判定项。保留原生 DRC 与原理图复核。
+
+verify 返回 0 表示契约范围通过，2 表示输入或运行错误，3 表示无法判定，4 表示逻辑契约失败，5 表示物理异常。普通 diff 的 3 表示仅改名。不要把未覆盖范围、不可判定或仅网表核对报告成全板通过。
+
+## MCP
+
+用 `node pintrace/mcp.js --config` 获取本机 stdio 配置。
+
+- `pintrace_inspect`、`pintrace_diff`、`pintrace_trace_chains` 用于检查、比较和追踪。
+- `pintrace_compile_intent` 用于预览，`pintrace_freeze_contract` 返回契约，可用 outPath 写新 JSON。用 `pintrace_verify_contract` 核验候选，传入 contract 或 contractPath 其中之一。
+- `pintrace_cross_check_project` 需要宿主环境变量 PINTRACE_EDA_BINARY 指向客户端绝对路径。向工具传入 projectPath、sheetPath、boardPath、netOutPath，可选 protect。只在专用工程副本上执行，会启动并关闭独立客户端会话，创建新网表，客户端可能更新副本元数据。

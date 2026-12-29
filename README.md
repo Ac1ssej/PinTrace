@@ -2,7 +2,7 @@
 
 #嘉立创EDA AI生态热身赛
 
-改板时只想给 TX 加一个测试点，怎样确认原有接口没被误改？PinTrace 从原理图和 PCB 读取引脚连接，区分计划内的新增和意外换线。在有走线的板文件中，还会核对**焊盘声明的网名**与**落在焊盘中心的走线端点网名**，标出坐标和源文件行号。
+改板后，原理图和 PCB 对得上，接口就一定没接错吗？PinTrace 保存改前的引脚、同网成员与串联器件路径，复核改后的接线。它也能从嘉立创专业版板文件重建部分铜连通关系，找出**网表没变、走线却断了**的情况。
 
 面向硬件开发者、板卡评审人员和 AI 改板流程。工具生态赛道，开发过程有 AI 辅助。运行时不依赖模型、云端账号或付费 API。浏览器比较在本地进行。CLI 联动依赖嘉立创专业版。
 
@@ -11,9 +11,12 @@
 双击 [pintrace/index.html](pintrace/index.html)，无需安装软件或启动服务器。
 
 1. 打开“焊盘与走线”，选中 J1-3，切换基准版与新版。两边网络数都没变，焊盘网名与原走线却出现冲突。鼠标滚轮缩放、拖动平移，点击“定位”放大。
-2. 选“按计划新增”。锁定 J1，允许 TP1-1 接入 TX，保护通过，报告仍显示新增引脚。
-3. 选“测试点 + 误换线”。同一规则接受新增测试点，指出 J1-3、J1-4 意外换线。
-4. 点“导入工程 / 配置保护”，选择两版 .epcb2 或 Protel2 .net，填入器件位号或脚号。板文件在文件夹工程的 pcb 目录里，请勿选择 .eprj3 索引。右侧可按位号搜焊盘，导出 JSON 保留结果。
+2. 选“网表没变，走线断了”。切换基准版与新版，查看同一网络被分成哪几组。再选“电阻后换线”，看 J1 的直接连接保持不变，R1 后面的终点从 U1-2 变成 U1-3。
+3. 选“按计划新增”。锁定 J1，允许 TP1-1 接入 TX，保护通过，报告仍显示新增引脚。
+4. 选“测试点 + 误换线”。同一规则接受新增测试点，指出 J1-3、J1-4 意外换线。
+5. 点“导入工程 / 配置保护”，选择两版 .epcb2 或 Protel2 .net，填入器件位号或脚号。板文件在文件夹工程的 pcb 目录里，请勿选择 .eprj3 索引。右侧可按位号搜焊盘，导出 JSON 保留结果。
+
+在“按计划新增”示例中输入 `保护 J1，允许在 TX 上新增 TP1-1`，点“预览规则”，核对摘要后点“确认并复核”。加上 `，要求物理铜连通` 后再确认，纯网表会得到“无法判定”。手动编辑上方的保护栏会退出契约模式。
 
 内置演示是合成数据，板图为位置示意。真实工程可用以下方式复现。第三方样例不随代码分发。
 
@@ -33,16 +36,41 @@ node pintrace/cli.js pintrace/examples/base.net pintrace/examples/base.net
 
 保护 J1 表示锁定基准中 J1 各脚的网络名和同网引脚集合。也可以用逗号分隔，如 `--protect J1,U2-4`。允许项必须是基准中未出现的新引脚，且指定受保护的网络。允许新增不等于要求新增。保护通过只代表选中范围满足条件，其他差异可查看 JSON 中的 status。
 
+### 改前冻结与改后验收
+
+在仓库根目录用下列命令体验一次修改。先核对中文规则，基准文件、规则和输出路径确认后再冻结。契约文件只允许新建，重复执行请换文件名。
+
+```powershell
+$rule = "保护 J1，允许在 TX 上新增 TP1-1"
+node pintrace/cli.js intent "$rule"
+node pintrace/cli.js trace pintrace/examples/base.net --target J1 --hops 3
+node pintrace/cli.js freeze pintrace/examples/base.net --intent "$rule" --out review.contract.json
+node pintrace/cli.js verify review.contract.json pintrace/examples/planned.net
+node pintrace/cli.js verify review.contract.json pintrace/examples/mixed.net
+node pintrace/cli.js diff pintrace/examples/base.net pintrace/examples/renamed.net --intent "保护 J1，允许将 TX 改名为 UART_TX"
+```
+
+依次预期为计划新增通过、混入换线失败、指定改名通过。契约模式核对同网成员、引脚网名、串联路径和终点。受限句式也支持 `允许移除 U1-2`、`protect J1; allow add TP1-1=TX; require copper`。不要把 `--intent` 和手填保护目标、允许项混用。若直接用 `freeze --target USB1 --require-copper`，验证时需提供有布线的板文件。手填 `diff --protect` 只比较直接连接和物理差异。
+
+### MCP 与 Agent Skill
+
+```powershell
+node pintrace/mcp.js --config
+```
+
+把输出的本机绝对路径配置加入支持 stdio 的宿主。七项工具覆盖检查、差异、追踪、冻结、验证、规则预览和工程交叉核对，详见 [Skill](skills/pintrace/SKILL.md)。冻结时可指定新建的 JSON 文件。工程交叉核对需由宿主设置环境变量 `PINTRACE_EDA_BINARY` 指向客户端完整路径，使用独立工程副本并写入新网表。只在可信的本机工作区使用。
+
 ### 2. 复现公开工程中的故障注入
 
 ```powershell
 python pintrace/fetch-examples.py
 node pintrace/replay.js .local-check
+node pintrace/cli.js inspect .local-check/PCB1.epcb2
 node pintrace/experiment.js .local-check
 node pintrace/make-demo.js .local-check/PCB1.epcb2 RA6E2-review.html
 ```
 
-下载约 81 MB 的[公开板文件](https://github.com/easyeda/easyeda-viewer/tree/6afb7258e8e46bd636240e8113a48a883f9488f8/samples)并核对摘要。打开生成的 RA6E2-review.html，对照原版和只调换 USB1-5、USB1-6 网名的内存副本。该单页包含第三方样例，仅作本地复现。实测数据和局限见[验证报告](pintrace/VALIDATION.md)。
+下载约 81 MB 的[公开板文件](https://github.com/easyeda/easyeda-viewer/tree/6afb7258e8e46bd636240e8113a48a883f9488f8/samples)并核对摘要。打开生成的 RA6E2-review.html，前两例分别交换 USB1-5、USB1-6 的网名和删除一段底层走线。原板本身有一处疑似异网接触，单板 inspect 预期退出 5，位置见验证报告。该单页包含第三方样例，仅作本地复现。实测数据和局限见[验证报告](pintrace/VALIDATION.md)。
 
 ### 3. 用嘉立创专业版进行原理图与 PCB 交叉验证
 
@@ -71,10 +99,10 @@ node pintrace/project.js "$eda" "$root/RA6E2.eprj3" "$root/sch/Schematic1/P1.esc
 | 错误输入中止 | 把基准文件换成 pintrace/engine.js | 退出 2，报告行号 |
 | 焊盘坐标及走线网名复核 | replay.js | RA6E2 命中 USB1-5、USB1-6，H610 命中 Q135-1 |
 | 实机交叉核对 | project.js | 原理图导出与 PCB2 的已连接端点一致 |
-| 逐引脚变更测试 | experiment.js | 170 次目标变更与 30 次对照，打印逐类统计 |
-| 不支持的记录 | X86-PC 样例 | 对空 PAD_NET 中止，提示兼容性限制 |
+| 逐引脚变更测试 | experiment.js | 170 次引脚变更、41 次删线、25 次同步换线、30 次对照 |
+| 历史记录回放 | X86-PC 样例 | 处理 16,076 条删除记录，列出仍待核查的几何告警 |
 
-退出码 5 表示新版出现端点网名冲突，优先于其他正常比较结果。保护模式只根据端点冲突与保护条件决定是否拦截，普通模式另区分连接变化和改名。退出 2 表示运行或输入失败。若只检查未覆盖的网络，不能由退出码推断整板通过。
+退出码按命令区分。普通 diff 的 0、1、3 分别表示一致、连线变化、仅改名。带保护的 diff 和 verify 用 4 表示规则违例。契约验证和单板 inspect 用 3 表示铜证据不足。2 表示输入或运行失败。5 表示检测到物理异常，优先于逻辑差异。普通 diff 检查候选焊盘冲突和可比板之间的新增断路、短路，inspect 列出整板结果，契约验证默认检查整板焊盘冲突和疑似短路，开启实铜要求后再核对受保护网络的连通。纯网表 inspect 只报告逻辑统计。
 
 ## 回归测试
 
@@ -87,10 +115,10 @@ python pintrace/check-browser.py
 
 ## 使用边界
 
-仅支持已验证的 UTF-8 Protel2 和部分 .epcb2 记录。位号重排、跨页导出范围改变或器件换型需人工确认。走线检查只取同面、中心距离不超过 0.02 mil 的外层直线或弧线端点。没有端点命中的焊盘没有经过该项验证。板图不覆盖完整铜皮、内层、过孔网络或真实电气连通性。保留原理图评审和 DRC。
+仅支持已验证的 UTF-8 Protel2 和部分 .epcb2 记录。位号重排、跨页导出范围改变或器件换型需人工确认。铜连通是基于已识别几何的估算。支持部分直线、弧线、过孔、填充与铺铜记录。圆弧离散、焊盘近似、区域采样、重复脚号和缺失封装都可能造成漏报或误报。板图为定位示意，保留原理图评审、客户端 DRC 和实物验证。
 
 ## 许可与来源
 
 PinTrace 采用 [MIT 许可证](LICENSE)，版权归 Ac1ssej 所有。仓库中的教学输入为本项目编写。用于实测的第三方板卡样例和嘉立创客户端均不随仓库分发，分别适用其原有许可与使用条款。
 
-项目首批提交在本地完成后发布，开发过程使用了 Codex。公开历史保留各次提交的原始时间和文件内容，初始空提交使用 GitHub 隐私邮箱。
+项目首批提交在本地完成后发布，开发过程使用了 Codex 等 AI 工具。公开历史保留各次提交的原始时间和文件内容，初始空提交使用 GitHub 隐私邮箱。

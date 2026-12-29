@@ -5,7 +5,14 @@ const titles=[...document.querySelectorAll('summary')];
 const buttons=[...document.querySelectorAll('[data-case]')];
 const uploads=[...document.querySelectorAll('input[type=file]')];
 const rules=[byId('protect'),byId('allow')];
-let fromDemo=true;
+let fromDemo=true,activeIntent='',pendingIntent='';
+const hint=byId('intentHint'),hintDefault=hint.textContent;
+function clearIntent(){
+  activeIntent=pendingIntent='';
+  byId('applyIntent').hidden=true;
+  byId('intentInput').value='';
+  hint.textContent=hintDefault;
+}
 const source=['demo','demo'];
 const version=[0,0];
 let last,review,dispose;
@@ -30,15 +37,37 @@ function render(rulesOnly=false){
   last=null;
   byId('save').disabled=true;
   try {
+    if(byId('intentInput').value && !activeIntent)throw Error('意图规则待确认，请先预览并确认复核。');
     if(source.includes('pending')) throw Error('正在读取文件…');
     if(source.includes('failed')) throw Error('文件读取失败，请重新选择');
     if(source.includes('demo') && source.includes('file')) throw Error('请再选择另一版网表，避免与演示数据混用');
     if(!review)review=PinTrace.prepare(fields[0].value,fields[1].value);
-    const r=review({protect:rules[0].value,allow:rules[1].value});
+    const r=review(activeIntent ? {intent:activeIntent} : {protect:rules[0].value,allow:rules[1].value});
     byId('banner').className='line status '+r.status;
     byId('summary').textContent={changed:'连接发生变化，请复核',same:'列出的引脚连接和网络名一致',renamed:'连接分组一致，网络名称有变化'}[r.status];
     byId('desc').textContent='网络数 '+r.oldNets+' → '+r.newNets+'　/　引脚数 '+r.oldPins+' → '+r.newPins+'　/　改名 '+r.renames.length+' 组';
-    if(r.guard){
+    if(r.verification){
+      const v=r.verification;
+      const captions={PASS:'契约通过',FAIL:'契约未通过',INDETERMINATE:'无法判定 · 证据不足'};
+      byId('banner').className='line status '+({PASS:'same',FAIL:'blocked',INDETERMINATE:'unknown'}[v.verdict]);
+      byId('summary').textContent=captions[v.verdict]+' · 已核对 '+v.summary.lockedPins+' 个引脚';
+      byId('desc').textContent+='　/　'+r.intentSpec.humanSummary.join(' · ');
+      const path=(via,pin)=>[...via,pin].join(' → ');
+      const explain=x=>{
+        if(x.broken)return [x.pin,'原路径 '+(x.broken.map(c=>path(c.via,c.to)).join('、')||'无')+
+          '　/　新路径 '+(x.retargeted.map(e=>path(e.via,e.pin)).join('、')||'无')];
+        if(x.lost)return [x.pin,'缺少 '+(x.lost.join('、')||'无')+'　/　意外接入 '+(x.unexpected.join('、')||'无')];
+        if(x.nets)return [x.nets.join(' × '),'疑似短路 · 层 '+x.layer+' · 行 '+x.lines.join('/')];
+        if(x.copperNets)return [x.pin,'焊盘 '+x.net+' · 实铜 '+x.copperNets.join('、')];
+        if(x.islandCount)return [x.net,'分为 '+x.islandCount+' 个孤岛'];
+        return [x.pin||x.net,x.code+' · '+(x.expected??'未连接')+' → '+(x.actual??'未连接')];
+      };
+      section('契约检查发现的变化',v.violations,explain,'priority');
+      section('缺少物理连通证据',v.indeterminate,x=>[x.net||'实铜检查',
+        ({NO_BOARD_GEOMETRY:'网表不含板图，请提供已布线的 .epcb2 文件。',UNROUTED_BOARD:'未检测到布线记录。',
+          NO_MULTIPIN_EVIDENCE:'没有多引脚连通证据。',COPPER_INDETERMINATE:'焊盘未定位或缺少实际铺铜记录。'})[x.code]],'priority');
+      section('已接受的改动',v.accepted,x=>[x.pin,x.code+' · '+(x.to||x.net)],'ok');
+    }else if(r.guard){
       const g=r.guard;
       byId('banner').className='line status '+(g.passed?'same':'blocked');
       byId('summary').textContent=g.passed?'保护规则通过 · '+g.count+' 个引脚受保护':'保护规则未通过 · '+g.violations.length+' 项需复核';
@@ -50,17 +79,45 @@ function render(rulesOnly=false){
       section('符合计划的新增连接',g.accepted,x=>[x.pin,'接入 '+x.net],'ok');
     }
     const conflicts=r.evidence[1]?.conflicts||[];
-    if(conflicts.length){
+    const newOpens=r.copperDiff?.comparable ? r.copperDiff.newlyOpened : [];
+    const newShorts=r.copperDiff?.comparable ? r.copperDiff.newShorts : [];
+    if(conflicts.length || newOpens.length || newShorts.length){
       const state=byId('summary').textContent;
-      byId('summary').textContent='发现 '+conflicts.length+' 处焊盘与走线端点网名冲突';
+      const msgs=[];
+      if(conflicts.length)msgs.push(conflicts.length+' 处焊盘实铜冲突');
+      if(newOpens.length)msgs.push(newOpens.length+' 处新增物理断路');
+      if(newShorts.length)msgs.push(newShorts.length+' 处新增异网短路');
+      byId('summary').textContent='发现 '+msgs.join(' · ');
       byId('desc').textContent=state+'　/　'+byId('desc').textContent;
       byId('banner').className='line status blocked';
     }
-    if(source.every(s=>s==='demo'))byId('desc').textContent=(buttons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.case==='board'&&globalThis.realBoard?'公开工程副本 · 人为换线':'模拟输入')+'　/　'+byId('desc').textContent;
+    if(source.every(s=>s==='demo')){
+      const key=buttons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.case;
+      const label=globalThis.realBoard && ['board','break'].includes(key)
+        ? '公开工程副本 · '+(key==='board'?'人为换线':'删除底层第 4698 行走线') : '模拟输入';
+      byId('desc').textContent=label+'　/　'+byId('desc').textContent;
+    }
     dispose=showBoard(root,review,r);
     if(root.querySelector('.inspector'))root.prepend(root.querySelector('.inspector'));
-    element(root,'p',r.inputs.map((x,i)=>(i?'新版':'基准版')+' · '+(x.format==='epcb2'?
-      x.components+' 个器件，'+x.padRecords+' 条焊盘记录，'+x.unconnected.length+' 个空网络引脚':'Protel2')).join('　/　'),'meta');
+    element(root,'p',r.inputs.map((x,i)=>{
+      const ev=r.evidence[i];
+      if(x.format!=='epcb2')return (i?'新版':'基准版')+' · Protel2';
+      const cop=ev?.copper;
+      return (i?'新版':'基准版')+' · '+x.components+' 器件，'+x.padRecords+' 焊盘'+(cop?'，'+cop.layersUsed.length+' 铜层，实铜连通 '+cop.summary.connectedNets+'/'+cop.summary.multiPinNets+' 网':'');
+    }).join('　/　'),'meta');
+    if(newOpens.length)section('新增断路 · 按铜连通分组',newOpens,x=>[x.net,
+      x.islands.map((items,i)=>'第 '+(i+1)+' 组　'+items.map(p=>p.pin).join('、')).join('\n')],'priority');
+    if(newShorts.length)section('新版新增异网物理短路',newShorts,x=>[x.nets.join(' × '),'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+x.lines.join('/')],'priority');
+    if(r.guard){
+        const tr=ChainEngine.traceTargets(review.parsed[0],r.guard.protect);
+        const nonTrivial=tr.chains.filter(c=>c.endpoints.length);
+        if(nonTrivial.length){
+          section('基准版保护目标信号链路（穿透串联无源器件）',nonTrivial,c=>[
+            c.from+' ('+c.fromNet+')',
+            c.endpoints.slice(0,4).map(e=>(e.via.length?'经 '+e.via.join('→')+' → ':'→ ')+e.pin).join('　/　')
+          ]);
+        }
+    }
     const stats=element(root,'div',undefined,'stats');
     for (const [key,label] of [['splits','拆分的旧网'],['merges','合并的新网'],['added','新增引脚'],['removed','消失引脚']]){
       const box=element(stats,'div');
@@ -98,7 +155,13 @@ function select(key){buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.d
 for(const btn of buttons) btn.onclick=()=>{
   const key=btn.dataset.case;
   fromDemo=true;
-  rules[0].value=key==='renamed'?'':key==='board'&&globalThis.realBoard?'USB1':'J1';
+  clearIntent();
+  const boardCase=key==='board'||key==='break';
+  rules[0].value=key==='renamed'?'':boardCase&&globalThis.realBoard?'USB1':'J1';
+  if(key==='series'){
+    activeIntent=byId('intentInput').value='保护 J1，追踪链路';
+    hint.textContent='演示规则已启用 · '+activeIntent;
+  }
   rules[1].value=['mixed','planned'].includes(key)?'TP1-1=TX':'';
   select(key);
   fields.forEach((f,i)=>{
@@ -106,12 +169,58 @@ for(const btn of buttons) btn.onclick=()=>{
     source[i]='demo';
     uploads[i].value='';
     const name=i?key:'base';
-    f.value=key==='board'?(globalThis.realBoard?.[i]??teachingBoard(i===1)):samples[name];
-    titles[i].textContent=key==='board'?(globalThis.realBoard?'RA6E2 · '+(i?'测试副本':'原始 PCB1'):'教学板 · 内置模拟数据'):'模拟数据 · '+name+'.net　查看或编辑';
+    if(boardCase){
+      const base=globalThis.realBoard?.[0]??teachingBoard(false);
+      f.value=i===0?base:key==='break'?breakTrace(base,!!globalThis.realBoard):(globalThis.realBoard?.[1]??teachingBoard(true));
+      titles[i].textContent=(globalThis.realBoard?'RA6E2':'教学板')+' · '+(i?'测试副本':'基准版');
+    }else{
+      f.value=key==='series'?seriesDemo(i===1):samples[name];
+      titles[i].textContent='模拟数据 · '+(key==='series'?'串联电阻':name+'.net')+'　查看或编辑';
+    }
   });
   render();
 };
-for(const input of rules)input.oninput=()=>{fromDemo=false;render(true)};
+for(const input of rules)input.oninput=()=>{clearIntent();fromDemo=false;render(true)};
+function suspendReport(message){
+  dispose?.();dispose=null;last=null;
+  byId('save').disabled=true;
+  byId('report').replaceChildren();
+  byId('banner').className='line status unknown';
+  byId('summary').textContent=message;
+  byId('desc').textContent='当前没有可导出的复核结果。';
+}
+byId('intentInput').oninput=()=>{
+  pendingIntent=activeIntent='';
+  byId('applyIntent').hidden=true;
+  hint.textContent='预览后请核对目标、允许项和实铜要求，再确认复核。';
+  suspendReport('规则已修改，请重新预览');
+};
+byId('compileIntentBtn').onclick=()=>{
+  pendingIntent=activeIntent='';
+  byId('applyIntent').hidden=true;
+  try {
+    const text=byId('intentInput').value;
+    const spec=IntentCompiler.compileIntent(text);
+    pendingIntent=text;
+    hint.textContent='待确认 · '+spec.humanSummary.join(' ｜ ');
+    byId('applyIntent').hidden=false;
+    suspendReport('待确认保护规则');
+  } catch(e) {
+    hint.textContent='编译中止：'+e.message;
+    suspendReport('规则未生效，请修改后重试');
+  }
+};
+byId('applyIntent').onclick=()=>{
+  if(!pendingIntent||pendingIntent!==byId('intentInput').value)return;
+  const spec=IntentCompiler.compileIntent(pendingIntent);
+  activeIntent=pendingIntent;pendingIntent='';
+  rules[0].value=spec.targets.join(',');
+  rules[1].value=spec.allow.addPins.map(a=>a.pin+'='+a.net).join(',');
+  fromDemo=false;
+  hint.textContent='已确认 · '+spec.humanSummary.join(' ｜ ')+'。手动编辑上方两栏将切回普通保护模式。';
+  byId('applyIntent').hidden=true;
+  render(true);
+};
 fields.forEach((f,i)=>{
   f.oninput=()=>{
     version[i]++;
@@ -123,7 +232,7 @@ fields.forEach((f,i)=>{
   uploads[i].onchange=async e=>{
     const file=e.target.files[0];
     if(!file)return;
-    if(fromDemo){for(const rule of rules)rule.value='';fromDemo=false;}
+    if(fromDemo){if(!byId('intentInput').value||activeIntent)clearIntent();for(const rule of rules)rule.value='';fromDemo=false;}
     select('');
     const stamp=++version[i];
     source[i]='pending';

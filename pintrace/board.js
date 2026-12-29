@@ -17,11 +17,14 @@ function showBoard(root,review,report){
   const controls=el(tools,'div','versions');
   const caption=el(stage,'div','legend');
   const notices=new Map();
-  for(const p of report.evidence[1]?.conflicts||[])notices.set(p.pin,'端点冲突');
+  for(const p of report.evidence[1]?.conflicts||[])notices.set(p.pin,'焊盘冲突');
   for(const row of [...report.moved,...report.removed,...report.added])
     if(!notices.has(row.pin))notices.set(row.pin,'连接变化');
-  for(const a of report.guard?.accepted||[])if(notices.get(a.pin)!=='端点冲突')notices.set(a.pin,'计划新增');
+  for(const a of report.guard?.accepted||[])if(notices.get(a.pin)!=='焊盘冲突')notices.set(a.pin,'计划新增');
   for(const p of report.evidence[0]?.conflicts||[])if(!notices.has(p.pin))notices.set(p.pin,'基准冲突');
+  for(const net of report.copperDiff?.newlyOpened||[]){
+    for(const island of net.islands)for(const p of island)if(!notices.has(p.pin))notices.set(p.pin,'断路 · '+net.net);
+  }
   const first=layouts[side].points[0].pin;
   let chosen=notices.keys().next().value||first;
   let frame,drag,hover,searchText='';
@@ -104,27 +107,33 @@ function showBoard(root,review,report){
   function inspect(){
     versionBtns.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===side)));
     const stats=report.evidence[side],p=point();
-    count.textContent=stats.conflicts.length+' 处端点冲突';
+    count.textContent=stats.conflicts.length+' 处焊盘冲突';
     results();
     details.replaceChildren();
     const line=el(details,'div','insight-header');
     el(line,'strong','',chosen);
     const conflict=stats.conflicts.some(row=>row.pin===chosen);
-    el(line,'span','reason',conflict?'端点冲突':side===0?'基准记录':notices.get(chosen)||'选中引脚');
+    el(line,'span','reason',conflict?'焊盘冲突':side===0?'基准记录':notices.get(chosen)||'选中引脚');
     const route=el(details,'div','netpath');
     const [before,after]=review.nets.map(n=>n.get(chosen)??'未列出');
     el(route,'b','',before);el(route,'span','','→');el(route,'b','',after);
     if(p){
       const sites=get().byPin.get(chosen);
       for(const site of sites){
-        el(details,'p','position',(site.layer===1?'顶层':'底层')+' · ('+fmt(site.x)+', '+fmt(site.y)+') mil');
-        const nets=[...new Set(site.near.map(x=>x.net))];
+        const locLabel = site.isThroughHole ? '通孔(全铜层)' : (site.layer === 1 ? '顶层' : '底层');
+        el(details,'p','position',locLabel+' · ('+fmt(site.x)+', '+fmt(site.y)+') mil');
+        const hits = [...(site.copperNear||[]), ...site.near];
+        const nets=[...new Set(hits.map(x=>x.net))];
         const conflict=nets.some(n=>site.net && n!==site.net);
-        el(details,'p',conflict?'alert':'','焊盘 '+(site.net||'未连接')+'　/　走线端点 '+(nets.join('、')||'未命中'));
-        el(details,'small','','源文件行号　焊盘 '+site.line+(site.near.length?' · 走线 '+site.near.map(x=>x.line).join('、'):''));
+        el(details,'p',conflict?'alert':'','焊盘 '+(site.net||'未连接')+'　/　实铜接触 '+(nets.join('、')||'未命中'));
+        const hitLines = [...new Set(hits.map(x=>x.line))].slice(0, 6);
+        el(details,'small','','源文件行号　焊盘 '+site.line+(hitLines.length?' · 实铜 '+hitLines.join('、'):''));
       }
     } else el(details,'p','','此版没有可定位的对应焊盘。');
-    summary.textContent='已定位 '+stats.located+' / '+stats.total+' 个焊盘 · '+stats.matchedCentres+' 个中心命中同面走线端点。仅核对端点网名，不检查通断。';
+    const cop = stats.copper;
+    summary.textContent = cop
+      ? ('已定位 '+stats.located+'/'+stats.total+' 焊盘 · 实铜覆盖 '+cop.counts.copperTouchedPads+' · '+cop.layersUsed.length+' 铜层 · 连通 '+cop.summary.connectedNets+'/'+cop.summary.multiPinNets+' 网 · 断路 '+cop.summary.openNets+' · 疑似短路 '+cop.summary.foreignShorts+(cop.summary.indeterminateNets?' · 不可判定 '+cop.summary.indeterminateNets:''))
+      : ('已定位 '+stats.located+' / '+stats.total+' 个焊盘 · '+stats.matchedCentres+' 个中心命中同面走线端点。');
     caption.replaceChildren();
     el(caption,'span','front','● 顶层　');
     el(caption,'span','back','● 底层　');
@@ -151,7 +160,7 @@ function showBoard(root,review,report){
     for(const t of layout.tracks){
       const lit=!!active?.net && t.net===active.net;
       c.lineWidth=Math.max(0.65,Math.min(10,t.width*s*0.65));
-      c.strokeStyle=lit?'#b6e681':t.layer===1?'#338273aa':'#75a9c788';
+      c.strokeStyle=lit?'#b6e681':t.layer===1?'#338273aa':t.layer===2?'#75a9c788':'#b38cc866';
       c.beginPath();c.moveTo(sx(t.x),sy(t.y));
       if(t.angle && Math.abs(t.angle)<359.99){
         const dx=t.ex-t.x,dy=t.ey-t.y,ang=t.angle*Math.PI/180;
@@ -160,6 +169,16 @@ function showBoard(root,review,report){
         c.arc(sx(cx),sy(cy),Math.hypot(t.x-cx,t.y-cy)*s,a,a-ang,ang>0);
       }else c.lineTo(sx(t.ex),sy(t.ey));
       c.stroke();
+    }
+    if(layout.vias?.length){
+      for(const v of layout.vias){
+        const x=sx(v.x),y=sy(v.y);
+        if(x<-8||y<-8||x>w+8||y>h+8)continue;
+        const r=Math.max(1.2,Math.min(5,(v.diameter||16)*0.35*s));
+        c.strokeStyle=(active?.net && v.net===active.net)?'#d7ff8b':'#96b8ad88';
+        c.lineWidth=Math.max(0.8,r*0.45);
+        c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.stroke();
+      }
     }
     const labels=new Map();
     for(const pad of layout.points){

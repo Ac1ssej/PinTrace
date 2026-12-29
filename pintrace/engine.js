@@ -1,6 +1,9 @@
 'use strict';
 const PinTrace = (() => {
+  const chains = typeof module !== 'undefined' ? require('./chain') : ChainEngine;
+  const compiler = typeof module !== 'undefined' ? require('./intent') : IntentCompiler;
   const boardParser = typeof module!=='undefined' ? require('./pcb') : parseBoard;
+  const copperEngine = typeof module!=='undefined' ? require('./copper') : (typeof CopperEngine!=='undefined' ? CopperEngine : null);
   const order = (a,b) => a < b ? -1 : a > b ? 1 : 0;
   function parse(text, label) {
     if(text.trimStart().startsWith('{'))return boardParser(text,label);
@@ -130,17 +133,49 @@ const PinTrace = (() => {
     const diff={status,inputs:[a.stats,b.stats],oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
       splits,merges,added,removed,renames,moved};
     const changes=new Set([...moved,...added,...removed].map(x=>x.pin));
-    const evidence=[a,b].map(({layout,stats})=>{
-      if(!layout)return null;
-      return {located:layout.points.length,total:stats.padRecords,
-        matchedCentres:layout.points.filter(p=>p.near.length).length,
-        conflicts:layout.conflicts,
-        changedPads:layout.points.filter(p=>changes.has(p.pin))};
+    const cleanPad = p => ({
+      pin: p.pin, ref: p.ref, x: p.x, y: p.y, layer: p.layer,
+      isThroughHole: Boolean(p.isThroughHole), line: p.line, net: p.net,
+      near: p.near,
+      copperHits: (p.copperNear || []).filter(c => c.net && c.net !== p.net)
     });
-    const run=(options={})=>({...diff,evidence,guard:inspect(a,b,options)});
+    const evidence=[a,b].map(({layout,stats,crdt})=>{
+      if(!layout)return null;
+      const cop = layout.copper;
+      return {
+        located:layout.points.length,
+        total:stats.padRecords,
+        matchedCentres:layout.points.filter(p=>p.near.length).length,
+        copperTouched:cop ? cop.counts.copperTouchedPads : 0,
+        conflicts:layout.conflicts.map(cleanPad),
+        changedPads:layout.points.filter(p=>changes.has(p.pin)).map(cleanPad),
+        copper: cop ? {
+          hasRouting: cop.hasRouting,
+          layersUsed: cop.layersUsed,
+          counts: cop.counts,
+          summary: cop.summary,
+          opens: cop.opens,
+          indeterminate: cop.indeterminate,
+          shorts: cop.shorts
+        } : null,
+        crdt: crdt || null
+      };
+    });
+    const copperDiff = copperEngine && a.layout?.copper && b.layout?.copper
+      ? copperEngine.diffCopper(a.layout.copper, b.layout.copper) : null;
+    const run=(options={})=>{
+      if(options.intent===undefined) return {...diff,evidence,copperDiff,guard:inspect(a,b,options)};
+      const intentSpec=compiler.compileIntent(options.intent);
+      const contract=chains.freezeContract(a,compiler.contractOptions(options));
+      const verification=chains.verifyContract(contract,b);
+      const guard={protect:contract.targets,count:contract.pins.length,passed:verification.passed,
+        accepted:verification.accepted,violations:verification.violations};
+      return {...diff,evidence,copperDiff,guard,intentSpec,verification};
+    };
     // Keep heavy layout data outside JSON. Only a small evidence set is exported.
     run.layouts=[a.layout,b.layout];
     run.nets=[a.pins,b.pins];
+    run.parsed=[a,b];
     return run;
   }
   function compare(oldText,newText,options) {
@@ -148,8 +183,25 @@ const PinTrace = (() => {
   }
   function exitCode(report){
     if(report.evidence[1]?.conflicts.length)return 5;
+    if(report.copperDiff?.comparable && (report.copperDiff.newShorts.length || report.copperDiff.newlyOpened.length))return 5;
+    if(report.verification)return chains.verificationExitCode(report.verification);
     return report.guard?(report.guard.passed?0:4):{same:0,changed:1,renamed:3}[report.status];
   }
-  return {compare,prepare,exitCode};
+  function inspectFile(parsed,file,limit=Infinity){
+    const cop=parsed.layout?.copper;
+    const exitCode=!cop ? 0 : (cop.conflicts.length||cop.shorts.length||cop.opens.length) ? 5 :
+      (!cop.hasRouting||cop.indeterminate.length) ? 3 : 0;
+    return {
+      file,exitCode,stats:parsed.stats,crdt:parsed.crdt||null,nets:parsed.nets.size,
+      connectedPins:parsed.pins.size,unconnectedPins:parsed.unconnected.size,
+      copper:cop ? {
+        hasRouting:cop.hasRouting,layersUsed:cop.layersUsed,layerNames:parsed.layout.layerNames||{},
+        counts:cop.counts,summary:cop.summary,opens:cop.opens.slice(0,limit),
+        indeterminate:cop.indeterminate.slice(0,limit),conflicts:cop.conflicts.slice(0,limit),
+        shorts:cop.shorts.slice(0,limit)
+      } : null
+    };
+  }
+  return {parse,compare,prepare,exitCode,inspectFile};
 })();
 if (typeof module!=='undefined') module.exports=PinTrace;

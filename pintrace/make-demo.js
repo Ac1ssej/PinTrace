@@ -28,7 +28,7 @@ function makeDemo(src,output){
   });
   html=html.replace("script-src 'self'",()=> 'script-src '+hashes.join(' '))
     .replace('焊盘与走线</button>','RA6E2 · USB 换线</button>')
-    .replace('演示网表为手写样例','首例基于 easyeda/easyeda-viewer 公开样例 RA6E2 PCB1，人为调换 USB1-5、USB1-6 的网络声明。其余为手写样例。')
+    .replace('演示网表为手写样例','前两例基于 easyeda/easyeda-viewer 公开样例 RA6E2 PCB1，分别交换 USB1-5、USB1-6 的网络声明和删除一段底层走线。其余为手写样例。')
     .replace('改板后，哪些引脚换了连接？','RA6E2 · USB 接口改版复核');
   fs.writeFileSync(output,html,{flag:'wx'});
   console.log('RA6E2',report.newNets,'nets,',report.newPins,'pins ·',output);

@@ -1,0 +1,1004 @@
+'use strict';
+// Zero-dependency multi-layer physical copper geometry & connectivity engine.
+// Works in both Node.js and browser environments.
+const CopperEngine = (() => {
+  const EPS = 1e-6;
+  const CONTACT_TOL = 0.05;
+  const SHORT_MARGIN = 0.25;
+
+  function arcPoints(x0, y0, ex, ey, angle) {
+    if (!Number.isFinite(angle) || Math.abs(angle) < 1e-4 || Math.abs(angle) >= 359.99) {
+      return [[ex, ey]];
+    }
+    const dx = ex - x0, dy = ey - y0;
+    const chord = Math.hypot(dx, dy);
+    if (chord < 1e-6) return [[ex, ey]];
+    const rad = angle * Math.PI / 180;
+    const half = Math.tan(rad / 2);
+    if (!Number.isFinite(half) || Math.abs(half) < 1e-9) return [[ex, ey]];
+    const q = 0.5 / half;
+    const cx = (x0 + ex) / 2 - dy * q;
+    const cy = (y0 + ey) / 2 + dx * q;
+    const r = Math.hypot(x0 - cx, y0 - cy);
+    const a0 = Math.atan2(y0 - cy, x0 - cx);
+    const steps = Math.max(2, Math.min(24, Math.ceil(Math.abs(angle) / 15)));
+    const pts = [];
+    for (let i = 1; i < steps; i++) {
+      const a = a0 + rad * (i / steps);
+      pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+    }
+    pts.push([ex, ey]);
+    return pts;
+  }
+
+  function arcToSegments(x0, y0, ex, ey, angle) {
+    const pts = arcPoints(x0, y0, ex, ey, angle);
+    const segs = [];
+    let px = x0, py = y0;
+    for (const [nx, ny] of pts) {
+      if (Math.hypot(nx - px, ny - py) > 1e-6) segs.push([px, py, nx, ny]);
+      px = nx; py = ny;
+    }
+    if (!segs.length) segs.push([x0, y0, ex, ey]);
+    return segs;
+  }
+
+  function bboxOfPoints(pts) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const x = pts[i][0], y = pts[i][1];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    return [x0, y0, x1, y1];
+  }
+
+  function decodeSubpath(sub, scale = 1) {
+    if (!Array.isArray(sub) || sub.length < 3) return null;
+    if (sub[0] === 'R' && sub.length >= 5) {
+      const x = sub[1] * scale, y = sub[2] * scale;
+      const w = sub[3] * scale, h = sub[4] * scale;
+      const rot = Number.isFinite(sub[6]) ? sub[6] : 0;
+      if (![x, y, w, h].every(Number.isFinite)) return null;
+      let pts = [[x, y], [x + w, y], [x + w, y - h], [x, y - h]];
+      if (rot) {
+        const rad = rot * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+        pts = pts.map(([px, py]) => {
+          const dx = px - x, dy = py - y;
+          return [x + dx * cs - dy * sn, y + dx * sn + dy * cs];
+        });
+      }
+      return { pts, bbox: bboxOfPoints(pts) };
+    }
+    if (sub[0] === 'CIRCLE' && sub.length >= 4) {
+      const cx = sub[1] * scale, cy = sub[2] * scale, r = Math.abs(sub[3] * scale);
+      if (![cx, cy, r].every(Number.isFinite) || r <= 0) return null;
+      const pts = [];
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI * 2) / 16;
+        pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+      }
+      return { pts, bbox: [cx - r, cy - r, cx + r, cy + r], circle: [cx, cy, r] };
+    }
+    const pts = [];
+    let i = 0, mode = 'L';
+    while (i < sub.length) {
+      const v = sub[i];
+      if (v === 'L') { mode = 'L'; i++; continue; }
+      if (v === 'ARC') {
+        const ang = sub[i + 1], ex = sub[i + 2], ey = sub[i + 3];
+        if (pts.length && [ang, ex, ey].every(Number.isFinite)) {
+          const prev = pts[pts.length - 1];
+          for (const p of arcPoints(prev[0], prev[1], ex * scale, ey * scale, ang)) pts.push(p);
+        }
+        i += 4;
+        continue;
+      }
+      if (typeof v === 'number' && typeof sub[i + 1] === 'number') {
+        pts.push([v * scale, sub[i + 1] * scale]);
+        i += 2;
+      } else {
+        i++;
+      }
+    }
+    if (pts.length < 2) return null;
+    return { pts, bbox: bboxOfPoints(pts) };
+  }
+
+  function decodePathList(paths, scale = 1) {
+    if (!Array.isArray(paths) || !paths.length) return [];
+    const list = Array.isArray(paths[0]) ? paths : [paths];
+    const out = [];
+    for (const sub of list) {
+      const d = decodeSubpath(sub, scale);
+      if (d) out.push(d);
+    }
+    return out;
+  }
+
+  function pointToSegDistSq(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-12) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+    let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const cx = ax + t * dx, cy = ay + t * dy;
+    return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+  }
+
+  function pointToSegDist(px, py, ax, ay, bx, by) {
+    return Math.sqrt(pointToSegDistSq(px, py, ax, ay, bx, by));
+  }
+
+  function orient(ax, ay, bx, by, cx, cy) {
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  }
+
+  function onSegment(ax, ay, bx, by, px, py) {
+    return px >= Math.min(ax, bx) - EPS && px <= Math.max(ax, bx) + EPS &&
+      py >= Math.min(ay, by) - EPS && py <= Math.max(ay, by) + EPS;
+  }
+
+  function segsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    if (Math.max(ax, bx) < Math.min(cx, dx) - EPS || Math.max(cx, dx) < Math.min(ax, bx) - EPS ||
+        Math.max(ay, by) < Math.min(cy, dy) - EPS || Math.max(cy, dy) < Math.min(ay, by) - EPS) return false;
+    const o1 = orient(ax, ay, bx, by, cx, cy);
+    const o2 = orient(ax, ay, bx, by, dx, dy);
+    const o3 = orient(cx, cy, dx, dy, ax, ay);
+    const o4 = orient(cx, cy, dx, dy, bx, by);
+    if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+    if (Math.abs(o1) <= EPS && onSegment(ax, ay, bx, by, cx, cy)) return true;
+    if (Math.abs(o2) <= EPS && onSegment(ax, ay, bx, by, dx, dy)) return true;
+    if (Math.abs(o3) <= EPS && onSegment(cx, cy, dx, dy, ax, ay)) return true;
+    if (Math.abs(o4) <= EPS && onSegment(cx, cy, dx, dy, bx, by)) return true;
+    return false;
+  }
+
+  function segSegDist(ax, ay, bx, by, cx, cy, dx, dy) {
+    if (segsIntersect(ax, ay, bx, by, cx, cy, dx, dy)) return 0;
+    const d1 = pointToSegDistSq(ax, ay, cx, cy, dx, dy);
+    const d2 = pointToSegDistSq(bx, by, cx, cy, dx, dy);
+    const d3 = pointToSegDistSq(cx, cy, ax, ay, bx, by);
+    const d4 = pointToSegDistSq(dx, dy, ax, ay, bx, by);
+    return Math.sqrt(Math.min(d1, d2, d3, d4));
+  }
+
+  function buildRingIndex(ring) {
+    if (ring._idx || ring.circle || ring.pts.length <= 64) return ring._idx;
+    const pts = ring.pts, n = pts.length;
+    const y0 = ring.bbox[1], y1 = ring.bbox[3];
+    const span = y1 - y0;
+    if (span <= 1e-6) return null;
+    const buckets = Math.min(256, Math.max(32, Math.floor(n / 24)));
+    const invH = buckets / span;
+    const strips = Array.from({ length: buckets }, () => []);
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const yi = pts[i][1], yj = pts[j][1];
+      const lo = Math.max(0, Math.min(buckets - 1, Math.floor((Math.min(yi, yj) - y0) * invH)));
+      const hi = Math.max(0, Math.min(buckets - 1, Math.floor((Math.max(yi, yj) - y0) * invH)));
+      for (let b = lo; b <= hi; b++) strips[b].push(i);
+    }
+    ring._idx = { y0, invH, buckets, strips };
+    return ring._idx;
+  }
+
+  function pointInRing(px, py, ring) {
+    const bb = ring.bbox;
+    if (px < bb[0] - EPS || px > bb[2] + EPS || py < bb[1] - EPS || py > bb[3] + EPS) return false;
+    if (ring.circle) {
+      const [cx, cy, r] = ring.circle;
+      return (px - cx) * (px - cx) + (py - cy) * (py - cy) <= (r + EPS) * (r + EPS);
+    }
+    const pts = ring.pts, n = pts.length;
+    let inside = false;
+    if (n > 64) {
+      const idx = buildRingIndex(ring);
+      if (idx) {
+        const b = Math.max(0, Math.min(idx.buckets - 1, Math.floor((py - idx.y0) * idx.invH)));
+        const list = idx.strips[b];
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k], j = i === 0 ? n - 1 : i - 1;
+          const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+          if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) inside = !inside;
+        }
+        return inside;
+      }
+    }
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function pointNearRingEdge(px, py, ring, tol) {
+    const bb = ring.bbox;
+    if (px < bb[0] - tol || px > bb[2] + tol || py < bb[1] - tol || py > bb[3] + tol) return false;
+    if (ring.circle) {
+      const [cx, cy, r] = ring.circle;
+      return Math.hypot(px - cx, py - cy) <= r + tol;
+    }
+    const pts = ring.pts, n = pts.length;
+    const tolSq = tol * tol;
+    if (n > 64) {
+      const idx = buildRingIndex(ring);
+      if (idx) {
+        const lo = Math.max(0, Math.min(idx.buckets - 1, Math.floor((py - tol - idx.y0) * idx.invH)));
+        const hi = Math.max(0, Math.min(idx.buckets - 1, Math.floor((py + tol - idx.y0) * idx.invH)));
+        for (let b = lo; b <= hi; b++) {
+          const list = idx.strips[b];
+          for (let k = 0; k < list.length; k++) {
+            const i = list[k], j = i === 0 ? n - 1 : i - 1;
+            const xi = pts[i][0], xj = pts[j][0];
+            if (px < Math.min(xi, xj) - tol || px > Math.max(xi, xj) + tol) continue;
+            if (pointToSegDistSq(px, py, xj, pts[j][1], xi, pts[i][1]) <= tolSq) return true;
+          }
+        }
+        return false;
+      }
+    }
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      if (pointToSegDistSq(px, py, pts[j][0], pts[j][1], pts[i][0], pts[i][1]) <= tolSq) return true;
+    }
+    return false;
+  }
+
+  function pointInIsland(px, py, island) {
+    const bb = island.bbox;
+    if (px < bb[0] - EPS || px > bb[2] + EPS || py < bb[1] - EPS || py > bb[3] + EPS) return false;
+    let parity = false;
+    for (let i = 0; i < island.subpaths.length; i++) {
+      if (pointInRing(px, py, island.subpaths[i])) parity = !parity;
+    }
+    return parity;
+  }
+
+  function pointNearIsland(px, py, island, tol) {
+    const bb = island.bbox;
+    if (px < bb[0] - tol || px > bb[2] + tol || py < bb[1] - tol || py > bb[3] + tol) return false;
+    if (pointInIsland(px, py, island)) return true;
+    if (tol <= 0) return false;
+    for (let i = 0; i < island.subpaths.length; i++) {
+      if (pointNearRingEdge(px, py, island.subpaths[i], tol)) return true;
+    }
+    return false;
+  }
+
+  function segHitsAABB(ax, ay, bx, by, hx, hy) {
+    let t0 = 0, t1 = 1;
+    const dx = bx - ax, dy = by - ay;
+    const checks = [[-dx, ax + hx], [dx, hx - ax], [-dy, ay + hy], [dy, hy - ay]];
+    for (let i = 0; i < 4; i++) {
+      const p = checks[i][0], q = checks[i][1];
+      if (Math.abs(p) <= 1e-12) {
+        if (q < 0) return false;
+      } else {
+        const t = q / p;
+        if (p < 0) {
+          if (t > t1) return false;
+          if (t > t0) t0 = t;
+        } else {
+          if (t < t0) return false;
+          if (t < t1) t1 = t;
+        }
+      }
+    }
+    return t0 <= t1;
+  }
+
+  function segToAABBDist(ax, ay, bx, by, hx, hy) {
+    if (hx <= 0 && hy <= 0) return pointToSegDist(0, 0, ax, ay, bx, by);
+    if (segHitsAABB(ax, ay, bx, by, hx, hy)) return 0;
+    const pDist = (x, y) => Math.hypot(Math.max(Math.abs(x) - hx, 0), Math.max(Math.abs(y) - hy, 0));
+    let best = Math.min(pDist(ax, ay), pDist(bx, by));
+    const corners = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
+    for (let i = 0; i < 4; i++) {
+      const d = pointToSegDist(corners[i][0], corners[i][1], ax, ay, bx, by);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function pointDistToPad(px, py, pad) {
+    const sh = pad.shape;
+    if (!sh) return Math.hypot(px - pad.x, py - pad.y);
+    if (sh.padType === 'POLYGON' && sh.poly) {
+      if (pointInRing(px, py, sh.poly)) return 0;
+      const pts = sh.poly.pts;
+      let bestSq = Infinity;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const dSq = pointToSegDistSq(px, py, pts[j][0], pts[j][1], pts[i][0], pts[i][1]);
+        if (dSq < bestSq) bestSq = dSq;
+      }
+      return Math.sqrt(bestSq);
+    }
+    const dx = px - pad.x, dy = py - pad.y;
+    const lx = dx * sh.cos + dy * sh.sin;
+    const ly = -dx * sh.sin + dy * sh.cos;
+    const hx = sh.hx, hy = sh.hy;
+    if (sh.padType === 'ELLIPSE') {
+      if (Math.abs(hx - hy) < 1e-4) return Math.max(0, Math.hypot(lx, ly) - hx);
+      const nx = lx / hx, ny = ly / hy;
+      const norm = Math.hypot(nx, ny);
+      if (norm <= 1) return 0;
+      const bx = (lx / norm), by = (ly / norm);
+      return Math.hypot(lx - bx, ly - by);
+    }
+    const r = sh.padType === 'OVAL' ? Math.min(hx, hy) : Math.min(sh.radius || 0, hx, hy);
+    const ix = Math.max(Math.abs(lx) - (hx - r), 0);
+    const iy = Math.max(Math.abs(ly) - (hy - r), 0);
+    return Math.max(0, Math.hypot(ix, iy) - r);
+  }
+
+  function segDistToPad(x1, y1, x2, y2, pad) {
+    const sh = pad.shape;
+    if (!sh) return pointToSegDist(pad.x, pad.y, x1, y1, x2, y2);
+    if (sh.padType === 'POLYGON' && sh.poly) {
+      if (pointInRing(x1, y1, sh.poly) || pointInRing(x2, y2, sh.poly)) return 0;
+      const pts = sh.poly.pts;
+      let best = Infinity;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const d = segSegDist(x1, y1, x2, y2, pts[j][0], pts[j][1], pts[i][0], pts[i][1]);
+        if (d === 0) return 0;
+        if (d < best) best = d;
+      }
+      return best;
+    }
+    const d1x = x1 - pad.x, d1y = y1 - pad.y;
+    const d2x = x2 - pad.x, d2y = y2 - pad.y;
+    const ax = d1x * sh.cos + d1y * sh.sin;
+    const ay = -d1x * sh.sin + d1y * sh.cos;
+    const bx = d2x * sh.cos + d2y * sh.sin;
+    const by = -d2x * sh.sin + d2y * sh.cos;
+    const hx = sh.hx, hy = sh.hy;
+    if (sh.padType === 'ELLIPSE') {
+      if (Math.abs(hx - hy) < 1e-4) return Math.max(0, pointToSegDist(0, 0, ax, ay, bx, by) - hx);
+      const sx1 = ax / hx, sy1 = ay / hy, sx2 = bx / hx, sy2 = by / hy;
+      if (pointToSegDist(0, 0, sx1, sy1, sx2, sy2) <= 1) return 0;
+      const vx = sx2 - sx1, vy = sy2 - sy1, vSq = vx * vx + vy * vy;
+      const t = vSq > 1e-12 ? Math.max(0, Math.min(1, -(sx1 * vx + sy1 * vy) / vSq)) : 0;
+      const cx = ax + t * (bx - ax), cy = ay + t * (by - ay);
+      const norm = Math.hypot(cx / hx, cy / hy);
+      return Math.min(pointDistToPad(x1, y1, pad), pointDistToPad(x2, y2, pad),
+        norm > 1 ? Math.hypot(cx - cx / norm, cy - cy / norm) : 0);
+    }
+    const r = sh.padType === 'OVAL' ? Math.min(hx, hy) : Math.min(sh.radius || 0, hx, hy);
+    const chx = Math.max(0, hx - r), chy = Math.max(0, hy - r);
+    const coreDist = (sh.padType === 'OVAL' && (chx > 0 || chy > 0))
+      ? (chx > 0 ? segSegDist(ax, ay, bx, by, -chx, 0, chx, 0) : segSegDist(ax, ay, bx, by, 0, -chy, 0, chy))
+      : segToAABBDist(ax, ay, bx, by, chx, chy);
+    return Math.max(0, coreDist - r);
+  }
+
+  function padSamplePoints(pad) {
+    const out = [[pad.x, pad.y]];
+    const sh = pad.shape;
+    if (!sh) return out;
+    if (sh.padType === 'POLYGON' && sh.poly) {
+      const pts = sh.poly.pts;
+      for (let i = 0; i < pts.length; i += Math.max(1, Math.floor(pts.length / 8))) out.push(pts[i]);
+      return out;
+    }
+    const hx = sh.hx * 0.85, hy = sh.hy * 0.85;
+    const cs = sh.cos, sn = sh.sin;
+    for (const [lx, ly] of [[hx, 0], [-hx, 0], [0, hy], [0, -hy]]) {
+      out.push([pad.x + lx * cs - ly * sn, pad.y + lx * sn + ly * cs]);
+    }
+    return out;
+  }
+
+  function makeDSU(n) {
+    const parent = new Int32Array(n);
+    const rank = new Uint8Array(n);
+    for (let i = 0; i < n; i++) parent[i] = i;
+    function find(x) {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    }
+    function unite(a, b) {
+      let ra = find(a), rb = find(b);
+      if (ra === rb) return;
+      if (rank[ra] < rank[rb]) { const t = ra; ra = rb; rb = t; }
+      parent[rb] = ra;
+      if (rank[ra] === rank[rb]) rank[ra]++;
+    }
+    return { find, unite };
+  }
+
+  function analyzeCopper(data) {
+    const {
+      points = [],
+      tracks = [],
+      vias = [],
+      fills = [],
+      pours = [],
+      pouredIslands = [],
+      pouredSpokes = [],
+      copperLayers = [1, 2],
+      nets = new Map(),
+      padRecords = points.length
+    } = data;
+
+    const activeLayers = copperLayers.length ? [...new Set(copperLayers)].sort((a, b) => a - b) : [1, 2];
+
+    // Flatten LINE + ARC + POURED spokes into segments
+    const segs = [];
+    for (const t of tracks) {
+      const parts = (t.angle && Math.abs(t.angle) >= 1e-4 && Math.abs(t.angle) < 359.99)
+        ? arcToSegments(t.x, t.y, t.ex, t.ey, t.angle)
+        : [[t.x, t.y, t.ex, t.ey]];
+      for (const [x1, y1, x2, y2] of parts) {
+        const hw = (t.width || 0) / 2;
+        segs.push({
+          x1, y1, x2, y2, hw, width: t.width || 0,
+          layer: t.layer, net: t.net || '', line: t.line, kind: t.angle ? 'arc' : 'line',
+          bbox: [Math.min(x1, x2) - hw, Math.min(y1, y2) - hw, Math.max(x1, x2) + hw, Math.max(y1, y2) + hw]
+        });
+      }
+    }
+    for (const sp of pouredSpokes) {
+      const hw = (sp.width || 0) / 2;
+      segs.push({
+        x1: sp.x1, y1: sp.y1, x2: sp.x2, y2: sp.y2, hw, width: sp.width || 0,
+        layer: sp.layer, net: sp.net || '', line: sp.line, kind: 'spoke',
+        bbox: [Math.min(sp.x1, sp.x2) - hw, Math.min(sp.y1, sp.y2) - hw, Math.max(sp.x1, sp.x2) + hw, Math.max(sp.y1, sp.y2) + hw]
+      });
+    }
+
+    // Regions = solid FILL + POURED fill:true islands
+    const regions = [];
+    for (const f of fills) regions.push(f);
+    for (const isl of pouredIslands) regions.push(isl);
+
+    const P = points.length, S = segs.length, V = vias.length, R = regions.length;
+    const totalNodes = P + S + V + R;
+    const dsu = makeDSU(totalNodes);
+
+    const CELL = 100;
+    const padGrid = new Map();
+    const segGrid = new Map();
+    const viaGrid = new Map();
+    const regionGrid = new Map();
+    const largeRegionsByLayer = new Map();
+
+    const gridKey = (layer, cx, cy) => layer + ':' + cx + ':' + cy;
+    function insertGrid(grid, layer, bbox, idx, maxCells = Infinity) {
+      const x0 = Math.floor(bbox[0] / CELL), x1 = Math.floor(bbox[2] / CELL);
+      const y0 = Math.floor(bbox[1] / CELL), y1 = Math.floor(bbox[3] / CELL);
+      const count = (x1 - x0 + 1) * (y1 - y0 + 1);
+      if (![x0,x1,y0,y1].every(Number.isSafeInteger) || (maxCells === Infinity && count > 1000000))
+        throw Error('几何坐标超出可分析范围');
+      if (count > maxCells) return false;
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cy = y0; cy <= y1; cy++) {
+          const k = gridKey(layer, cx, cy);
+          let arr = grid.get(k);
+          if (!arr) { arr = []; grid.set(k, arr); }
+          arr.push(idx);
+        }
+      }
+      return true;
+    }
+
+    // Index pads (using their actual copper layers; through-hole pads span all active copper layers)
+    for (let i = 0; i < P; i++) {
+      const pad = points[i];
+      const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+      const padMargin = pad.shape ? Math.max(pad.shape.boundR || 0, 2) + 2 : 2;
+      pad._bbox = [pad.x - padMargin, pad.y - padMargin, pad.x + padMargin, pad.y + padMargin];
+      pad.copperNear = [];
+      for (const l of layers) insertGrid(padGrid, l, pad._bbox, i);
+    }
+
+    // Index vias
+    for (let i = 0; i < V; i++) {
+      const via = vias[i];
+      const vr = (via.diameter || via.holeDiameter || 12) / 2;
+      via._r = vr;
+      via._bbox = [via.x - vr - 1, via.y - vr - 1, via.x + vr + 1, via.y + vr + 1];
+      const layers = via.layers && via.layers.length ? via.layers : activeLayers;
+      for (const l of layers) insertGrid(viaGrid, l, via._bbox, i);
+    }
+
+    // Index segments
+    for (let i = 0; i < S; i++) {
+      const seg = segs[i];
+      insertGrid(segGrid, seg.layer, seg.bbox, i);
+    }
+
+    // Index regions (small into grid, huge planes into per-layer and per-layer-net lists)
+    const largeRegionsByLayerNet = new Map();
+    for (let i = 0; i < R; i++) {
+      const reg = regions[i];
+      const placed = insertGrid(regionGrid, reg.layer, reg.bbox, i, 48);
+      if (!placed) {
+        let arr = largeRegionsByLayer.get(reg.layer);
+        if (!arr) { arr = []; largeRegionsByLayer.set(reg.layer, arr); }
+        arr.push(i);
+        if (reg.net) {
+          const lnk = reg.layer + '|' + reg.net;
+          let narr = largeRegionsByLayerNet.get(lnk);
+          if (!narr) { narr = []; largeRegionsByLayerNet.set(lnk, narr); }
+          narr.push(i);
+        }
+      }
+    }
+
+    const shorts = [];
+    const seenShorts = new Set();
+    const addShort = (layer, netA, netB, kindA, kindB, lineA, lineB, x, y) => {
+      if (shorts.length >= 200) return;
+      const pair = netA < netB ? netA + '|' + netB : netB + '|' + netA;
+      const key = layer + '|' + pair + '|' + Math.round(x / 5) + '|' + Math.round(y / 5);
+      if (seenShorts.has(key)) return;
+      seenShorts.add(key);
+      shorts.push({
+        layer,
+        nets: netA < netB ? [netA, netB] : [netB, netA],
+        kinds: [kindA, kindB],
+        lines: [lineA, lineB],
+        x: Number(x.toFixed(4)),
+        y: Number(y.toFixed(4))
+      });
+    };
+
+    const bboxesOverlap = (a, b, pad = 0) =>
+      !(a[2] + pad < b[0] || b[2] + pad < a[0] || a[3] + pad < b[1] || b[3] + pad < a[1]);
+
+    // 1. Segment <-> Segment (same-net union + foreign-net short)
+    const checkedSegPairs = new Set();
+    for (const arr of segGrid.values()) {
+      const len = arr.length;
+      if (len < 2) continue;
+      for (let a = 0; a < len; a++) {
+        const i = arr[a], s1 = segs[i];
+        if (!s1.net) continue;
+        for (let b = a + 1; b < len; b++) {
+          const j = arr[b], s2 = segs[j];
+          if (!s2.net) continue;
+          if (s1.kind === 'spoke' && s2.kind === 'spoke' && s1.net === s2.net) {
+            if (!bboxesOverlap(s1.bbox, s2.bbox, CONTACT_TOL)) continue;
+          } else if (!bboxesOverlap(s1.bbox, s2.bbox, CONTACT_TOL)) continue;
+          const lo = i < j ? i : j, hi = i < j ? j : i;
+          const pk = lo * 1000003 + hi;
+          if (checkedSegPairs.has(pk)) continue;
+          checkedSegPairs.add(pk);
+          const d = segSegDist(s1.x1, s1.y1, s1.x2, s1.y2, s2.x1, s2.y1, s2.x2, s2.y2);
+          if (s1.net === s2.net) {
+            if (d <= s1.hw + s2.hw + CONTACT_TOL) dsu.unite(P + i, P + j);
+          } else if (s1.kind !== 'spoke' && s2.kind !== 'spoke' && d < s1.hw + s2.hw - SHORT_MARGIN) {
+            addShort(s1.layer, s1.net, s2.net, s1.kind, s2.kind, s1.line, s2.line,
+              (s1.x1 + s1.x2 + s2.x1 + s2.x2) / 4, (s1.y1 + s1.y2 + s2.y1 + s2.y2) / 4);
+          }
+        }
+      }
+    }
+
+    // 2. Pad <-> Segment (same-net union + pad-copper conflict + foreign-net short)
+    for (let i = 0; i < P; i++) {
+      const pad = points[i];
+      const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+      const seenSeg = new Set();
+      for (const layer of layers) {
+        const x0 = Math.floor(pad._bbox[0] / CELL), x1 = Math.floor(pad._bbox[2] / CELL);
+        const y0 = Math.floor(pad._bbox[1] / CELL), y1 = Math.floor(pad._bbox[3] / CELL);
+        for (let cx = x0; cx <= x1; cx++) {
+          for (let cy = y0; cy <= y1; cy++) {
+            const arr = segGrid.get(gridKey(layer, cx, cy));
+            if (!arr) continue;
+            for (let k = 0; k < arr.length; k++) {
+              const si = arr[k];
+              if (seenSeg.has(si)) continue;
+              seenSeg.add(si);
+              const seg = segs[si];
+              if (!seg.net) continue;
+              if (!bboxesOverlap(pad._bbox, seg.bbox, CONTACT_TOL)) continue;
+              let hitSame = false, hitConflict = false, hitShort = false;
+              if (!pad.shape) {
+                // Legacy point-only pad (synthetic fixtures without defaultPad): endpoint at centre <= 0.02
+                const dEnd = Math.min(Math.hypot(seg.x1 - pad.x, seg.y1 - pad.y), Math.hypot(seg.x2 - pad.x, seg.y2 - pad.y));
+                if (dEnd <= 0.02) {
+                  hitSame = seg.net === pad.net;
+                  hitConflict = Boolean(pad.net && seg.net !== pad.net);
+                }
+              } else {
+                const d = segDistToPad(seg.x1, seg.y1, seg.x2, seg.y2, pad);
+                if (seg.net === pad.net) {
+                  if (d <= seg.hw + CONTACT_TOL) hitSame = true;
+                } else if (pad.net) {
+                  // Physical intrusion into pad copper or trace center passing inside pad
+                  if (d <= 0.02) {
+                    hitConflict = true;
+                    if (seg.kind !== 'spoke') hitShort = true;
+                  } else if (seg.kind !== 'spoke' && d < seg.hw - SHORT_MARGIN) {
+                    hitShort = true;
+                  }
+                }
+              }
+              if (hitSame) {
+                dsu.unite(i, P + si);
+                pad.copperNear.push({ net: seg.net, line: seg.line, layer: seg.layer, kind: seg.kind });
+              } else if (hitConflict) {
+                pad.copperNear.push({ net: seg.net, line: seg.line, layer: seg.layer, kind: seg.kind });
+              }
+              if (hitShort && pad.net && seg.net !== pad.net) {
+                addShort(seg.layer, pad.net, seg.net, 'pad:' + pad.pin, seg.kind, pad.line, seg.line, pad.x, pad.y);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Via <-> Segment & Via <-> Pad & Via <-> Via
+    for (let i = 0; i < V; i++) {
+      const via = vias[i];
+      if (!via.net) continue;
+      const layers = via.layers && via.layers.length ? via.layers : activeLayers;
+      const seenSeg = new Set(), seenPad = new Set(), seenVia = new Set();
+      for (const layer of layers) {
+        const x0 = Math.floor(via._bbox[0] / CELL), x1 = Math.floor(via._bbox[2] / CELL);
+        const y0 = Math.floor(via._bbox[1] / CELL), y1 = Math.floor(via._bbox[3] / CELL);
+        for (let cx = x0; cx <= x1; cx++) {
+          for (let cy = y0; cy <= y1; cy++) {
+            const k = gridKey(layer, cx, cy);
+            const sArr = segGrid.get(k);
+            if (sArr) {
+              for (let m = 0; m < sArr.length; m++) {
+                const si = sArr[m];
+                if (seenSeg.has(si)) continue;
+                seenSeg.add(si);
+                const seg = segs[si];
+                if (!seg.net || !bboxesOverlap(via._bbox, seg.bbox, CONTACT_TOL)) continue;
+                const d = pointToSegDist(via.x, via.y, seg.x1, seg.y1, seg.x2, seg.y2);
+                if (seg.net === via.net) {
+                  if (d <= via._r + seg.hw + CONTACT_TOL) dsu.unite(P + S + i, P + si);
+                } else if (seg.kind !== 'spoke' && d < via._r + seg.hw - SHORT_MARGIN) {
+                  addShort(seg.layer, via.net, seg.net, 'via', seg.kind, via.line, seg.line, via.x, via.y);
+                }
+              }
+            }
+            const pArr = padGrid.get(k);
+            if (pArr) {
+              for (let m = 0; m < pArr.length; m++) {
+                const pi = pArr[m];
+                if (seenPad.has(pi)) continue;
+                seenPad.add(pi);
+                const pad = points[pi];
+                if (!pad.net || !pad.shape || !bboxesOverlap(via._bbox, pad._bbox, CONTACT_TOL)) continue;
+                const d = pointDistToPad(via.x, via.y, pad);
+                if (pad.net === via.net) {
+                  if (d <= via._r + CONTACT_TOL) {
+                    dsu.unite(P + S + i, pi);
+                    pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
+                  }
+                } else if (d <= 0.02) {
+                  pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
+                  addShort(layer, pad.net, via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
+                } else if (d < via._r - SHORT_MARGIN) {
+                  addShort(layer, pad.net, via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
+                }
+              }
+            }
+            const vArr = viaGrid.get(k);
+            if (vArr) {
+              for (let m = 0; m < vArr.length; m++) {
+                const vj = vArr[m];
+                if (vj <= i || seenVia.has(vj)) continue;
+                seenVia.add(vj);
+                const other = vias[vj];
+                if (!other.net) continue;
+                const d = Math.hypot(via.x - other.x, via.y - other.y);
+                if (via.net === other.net) {
+                  if (d <= via._r + other._r + CONTACT_TOL) dsu.unite(P + S + i, P + S + vj);
+                } else if (d < via._r + other._r - SHORT_MARGIN) {
+                  addShort(layer, via.net, other.net, 'via', 'via', via.line, other.line, (via.x + other.x) / 2, (via.y + other.y) / 2);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Regions (FILL + POURED fill:true islands) <-> Pads, Vias, and Segments (including thermal spokes!)
+    const candidateRegions = (layer, bbox, onlyNet = null) => {
+      const set = new Set();
+      const large = onlyNet ? largeRegionsByLayerNet.get(layer + '|' + onlyNet) : largeRegionsByLayer.get(layer);
+      if (large) for (let i = 0; i < large.length; i++) set.add(large[i]);
+      const x0 = Math.floor(bbox[0] / CELL), x1 = Math.floor(bbox[2] / CELL);
+      const y0 = Math.floor(bbox[1] / CELL), y1 = Math.floor(bbox[3] / CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cy = y0; cy <= y1; cy++) {
+          const arr = regionGrid.get(gridKey(layer, cx, cy));
+          if (arr) for (let m = 0; m < arr.length; m++) {
+            const ri = arr[m];
+            if (!onlyNet || regions[ri].net === onlyNet) set.add(ri);
+          }
+        }
+      }
+      return set;
+    };
+
+    if (R > 0) {
+      // Pads <-> Regions
+      for (let i = 0; i < P; i++) {
+        const pad = points[i];
+        if (!pad.net || !pad.shape) continue;
+        const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+        const samples = padSamplePoints(pad);
+        for (const layer of layers) {
+          for (const ri of candidateRegions(layer, pad._bbox)) {
+            const reg = regions[ri];
+            if (!reg.net || !bboxesOverlap(pad._bbox, reg.bbox, 0.5)) continue;
+            if (reg.net === pad.net) {
+              let inside = false;
+              for (let s = 0; s < samples.length; s++) {
+                if (pointNearIsland(samples[s][0], samples[s][1], reg, 0.5)) { inside = true; break; }
+              }
+              if (inside) {
+                dsu.unite(i, P + S + V + ri);
+                pad.copperNear.push({ net: reg.net, line: reg.line, layer, kind: reg.kind });
+              }
+            } else {
+              // Pad interior copper submerged inside a foreign-net solid fill/poured copper island
+              let submerged = false;
+              for (let s = 0; s < samples.length; s++) {
+                if (pointInIsland(samples[s][0], samples[s][1], reg)) { submerged = true; break; }
+              }
+              if (submerged) pad.copperNear.push({ net: reg.net, line: reg.line, layer, kind: reg.kind });
+            }
+          }
+        }
+      }
+      // Vias <-> Regions (same-net only)
+      for (let i = 0; i < V; i++) {
+        const via = vias[i];
+        if (!via.net) continue;
+        const layers = via.layers && via.layers.length ? via.layers : activeLayers;
+        for (const layer of layers) {
+          for (const ri of candidateRegions(layer, via._bbox, via.net)) {
+            const reg = regions[ri];
+            if (!bboxesOverlap(via._bbox, reg.bbox, via._r + 0.5)) continue;
+            if (pointNearIsland(via.x, via.y, reg, via._r + 0.5)) {
+              dsu.unite(P + S + i, P + S + V + ri);
+            }
+          }
+        }
+      }
+      // Same-net segments (incl. thermal spokes) <-> Regions (same-net only)
+      for (let i = 0; i < S; i++) {
+        const seg = segs[i];
+        if (!seg.net) continue;
+        const tol = seg.hw + 0.6;
+        for (const ri of candidateRegions(seg.layer, seg.bbox, seg.net)) {
+          const reg = regions[ri];
+          if (!bboxesOverlap(seg.bbox, reg.bbox, tol)) continue;
+          if (pointNearIsland(seg.x1, seg.y1, reg, tol) || pointNearIsland(seg.x2, seg.y2, reg, tol)) {
+            dsu.unite(P + i, P + S + V + ri);
+          }
+        }
+      }
+    }
+
+    // 5. Pad <-> Pad direct same-net touch (e.g. overlapping pads of same net or multi-pad pins)
+    for (const arr of padGrid.values()) {
+      if (arr.length < 2) continue;
+      for (let a = 0; a < arr.length; a++) {
+        const i = arr[a], p1 = points[i];
+        if (!p1.net || !p1.shape) continue;
+        for (let b = a + 1; b < arr.length; b++) {
+          const j = arr[b], p2 = points[j];
+          if (p2.net !== p1.net || !p2.shape) continue;
+          if (!bboxesOverlap(p1._bbox, p2._bbox, CONTACT_TOL)) continue;
+          if (pointDistToPad(p2.x, p2.y, p1) <= (p2.shape.boundR || 0) + CONTACT_TOL &&
+              pointDistToPad(p1.x, p1.y, p2) <= (p1.shape.boundR || 0) + CONTACT_TOL) {
+            dsu.unite(i, j);
+          }
+        }
+      }
+    }
+
+    // Build unpoured POUR map (pours whose id did NOT have a POURED entry)
+    const unpouredByNet = new Map();
+    for (const pr of pours) {
+      if (!pr.net || pr.hasPoured) continue;
+      let arr = unpouredByNet.get(pr.net);
+      if (!arr) { arr = []; unpouredByNet.set(pr.net, arr); }
+      arr.push(pr);
+    }
+
+    // Index located pads by pin
+    const padsByPin = new Map();
+    for (let i = 0; i < P; i++) {
+      const p = points[i];
+      let arr = padsByPin.get(p.pin);
+      if (!arr) { arr = []; padsByPin.set(p.pin, arr); }
+      arr.push(i);
+    }
+
+    // Per-net Three-State Physical Connectivity Verdict: CONNECTED | OPEN | INDETERMINATE
+    const hasRouting = tracks.length > 0 || vias.length > 0 || fills.length > 0 || pouredIslands.length > 0;
+    const connectedNets = [];
+    const openNets = [];
+    const indeterminateNets = [];
+    const singlePinNets = [];
+
+    for (const [netName, pinList] of [...nets.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
+      if (pinList.length < 2) {
+        singlePinNets.push(netName);
+        continue;
+      }
+      if (!hasRouting) {
+        indeterminateNets.push({net: netName, reason:'unrouted', pinCount:pinList.length});
+        continue;
+      }
+      const unlocatedPins = [];
+      for (const pin of pinList) {
+        if (!padsByPin.has(pin)) unlocatedPins.push(pin);
+      }
+      if (unlocatedPins.length) {
+        indeterminateNets.push({ net: netName, reason: 'unlocated_pads', unlocatedPins, pinCount: pinList.length });
+        continue;
+      }
+      // Note: a logical pin with multiple physical pads (e.g. USB shield 4 tabs) counts as connected if
+      // all distinct logical pins are in the same copper component, OR if one logical pin's duplicate pads are linked.
+      // Check logical-pin connectivity: do all logical pins share at least one copper component?
+      const pinRootSets = pinList.map(pin => {
+        const s = new Set();
+        for (const idx of padsByPin.get(pin)) s.add(dsu.find(idx));
+        return { pin, roots: s };
+      });
+      // Build logical-pin graph where two logical pins are connected if they share a DSU root
+      const lpDsu = makeDSU(pinList.length);
+      const rootToFirstPin = new Map();
+      for (let pi = 0; pi < pinRootSets.length; pi++) {
+        for (const r of pinRootSets[pi].roots) {
+          if (rootToFirstPin.has(r)) lpDsu.unite(rootToFirstPin.get(r), pi);
+          else rootToFirstPin.set(r, pi);
+        }
+      }
+      const pinIslands = new Map();
+      for (let pi = 0; pi < pinList.length; pi++) {
+        const r = lpDsu.find(pi);
+        let g = pinIslands.get(r);
+        if (!g) { g = []; pinIslands.set(r, g); }
+        const firstPad = points[padsByPin.get(pinList[pi])[0]];
+        g.push({ pin: pinList[pi], x: firstPad.x, y: firstPad.y, layer: firstPad.layer });
+      }
+      if (pinIslands.size === 1) {
+        connectedNets.push(netName);
+        continue;
+      }
+      // Check if an unpoured POUR outline covers pads across disconnected islands -> honest INDETERMINATE
+      const unpoured = unpouredByNet.get(netName);
+      if (unpoured && unpoured.length) {
+        let coveredIslands = 0;
+        for (const island of pinIslands.values()) {
+          const hit = island.some(item => {
+            const pIdx = padsByPin.get(item.pin)[0];
+            const pad = points[pIdx];
+            const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+            return unpoured.some(pr => layers.includes(pr.layer) && pointInIsland(pad.x, pad.y, pr));
+          });
+          if (hit) coveredIslands++;
+        }
+        if (coveredIslands >= 2) {
+          indeterminateNets.push({
+            net: netName,
+            reason: 'unpoured_pour',
+            islandCount: pinIslands.size,
+            pinCount: pinList.length
+          });
+          continue;
+        }
+      }
+      openNets.push({
+        net: netName,
+        islandCount: pinIslands.size,
+        pinCount: pinList.length,
+        islands: [...pinIslands.values()]
+      });
+    }
+
+    // Pad-to-copper conflicts (physical copper touching pad disagrees with pad's declared net)
+    const copperConflicts = [];
+    for (const p of points) {
+      if (!p.net) continue;
+      const bad = p.copperNear.filter(c => c.net && c.net !== p.net);
+      if (bad.length) {
+        copperConflicts.push({
+          pin: p.pin, ref: p.ref, x: p.x, y: p.y, layer: p.layer,
+          line: p.line, net: p.net,
+          near: p.near,
+          copperHits: bad
+        });
+      }
+    }
+
+    const copperTouchedPads = points.filter(p => p.copperNear.length > 0).length;
+    const totalMultiPin = connectedNets.length + openNets.length + indeterminateNets.length;
+
+    return {
+      hasRouting,
+      layersUsed: activeLayers,
+      counts: {
+        locatedPads: P,
+        totalPadRecords: padRecords,
+        copperTouchedPads,
+        segments: S,
+        vias: V,
+        fills: fills.length,
+        pours: pours.length,
+        pouredIslands: pouredIslands.length,
+        pouredSpokes: pouredSpokes.length
+      },
+      summary: {
+        multiPinNets: totalMultiPin,
+        connectedNets: connectedNets.length,
+        openNets: openNets.length,
+        indeterminateNets: indeterminateNets.length,
+        singlePinNets: singlePinNets.length,
+        copperConflicts: copperConflicts.length,
+        foreignShorts: shorts.length
+      },
+      connectedNetNames: connectedNets,
+      opens: openNets,
+      indeterminate: indeterminateNets,
+      conflicts: copperConflicts,
+      shorts
+    };
+  }
+
+  function diffCopper(beforeCopper, afterCopper) {
+    if (!beforeCopper || !afterCopper) return null;
+    if (!beforeCopper.hasRouting || !afterCopper.hasRouting) {
+      return { comparable: false, reason: 'one_or_both_unrouted', newlyOpened: [], resolvedOpens: [], newShorts: [] };
+    }
+    const beforeConn = new Set(beforeCopper.connectedNetNames || []);
+    const afterOpenMap = new Map((afterCopper.opens || []).map(o => [o.net, o]));
+    const beforeOpenSet = new Set((beforeCopper.opens || []).map(o => o.net));
+    const afterConn = new Set(afterCopper.connectedNetNames || []);
+
+    const newlyOpened = [];
+    for (const [net, info] of afterOpenMap) {
+      if (beforeConn.has(net)) newlyOpened.push(info);
+    }
+    const resolvedOpens = [];
+    for (const net of beforeOpenSet) {
+      if (afterConn.has(net)) resolvedOpens.push(net);
+    }
+    const shortKey = s => s.layer + '|' + s.nets.join('|') + '|' + Math.round(s.x / 10) + '|' + Math.round(s.y / 10);
+    const beforeShortKeys = new Set((beforeCopper.shorts || []).map(shortKey));
+    const newShorts = (afterCopper.shorts || []).filter(s => !beforeShortKeys.has(shortKey(s)));
+
+    return {
+      comparable: true,
+      newlyOpened,
+      resolvedOpens,
+      newShorts
+    };
+  }
+
+  return {
+    decodeSubpath,
+    decodePathList,
+    arcToSegments,
+    pointDistToPad,
+    segDistToPad,
+    segSegDist,
+    pointInIsland,
+    pointNearIsland,
+    analyzeCopper,
+    diffCopper
+  };
+})();
+if (typeof module !== 'undefined') module.exports = CopperEngine;

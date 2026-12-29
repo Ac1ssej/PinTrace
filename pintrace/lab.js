@@ -63,4 +63,22 @@ function teachingBoard(swap){
   route('R8-1','U1-12',[[738,230]]);
   return rows.join('\n');
 }
+// Delete one track only. Leave every PAD_NET and both pad-centre endpoints intact.
+function breakTrace(board, real) {
+  const lines = board.split('\n');
+  const index = lines.findIndex(line => {
+    if (!line.includes('"type":"LINE"')) return false;
+    return real ? line.includes('"id":"e6466"') && line.includes('"netName":"P815_USB_DM"')
+      : line.includes('"netName":"TX"') && line.includes('"startX":269');
+  });
+  if (index < 0) throw Error('演示走线缺失');
+  lines.splice(index, 1);
+  return lines.join('\n');
+}
+
+function seriesDemo(swap) {
+  return ['(\nTX\nJ1-3\nR1-1\n)', '(\nRX\nJ1-4\nR2-1\n)',
+    '(\nMCU_TX\nR1-2\n' + (swap ? 'U1-3' : 'U1-2') + '\n)',
+    '(\nMCU_RX\nR2-2\n' + (swap ? 'U1-2' : 'U1-3') + '\n)'].join('\n');
+}
 if(typeof module!=='undefined')module.exports=teachingBoard;

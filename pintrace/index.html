@@ -19,7 +19,7 @@ button:hover,.upload:hover{border-color:#107962}button[aria-pressed=true],.prima
 .rules{border:1px solid #b4cec0;background:#eaf1e9;border-radius:12px;padding:14px 17px;margin-top:14px}
 .rules input{display:block;width:100%;min-width:0;margin-top:5px;border:1px solid #bdd0c8;border-radius:6px;padding:9px;font:15px Consolas,monospace}
 .rules label{min-width:0;font-size:14px}.rules p,.meta{font-size:13px}.rules p{margin:9px 0 0}.meta,summary,#desc{overflow-wrap:anywhere}
-.blocked{background:#6b3122}.blocked b{color:#ffe4b8}
+.status.blocked{background:#6b3122}.status.blocked b{color:#ffe4b8}.status.unknown{background:#614915}.status.unknown b{color:#ffedac}
 #report .priority{border-left:5px solid #b65731}#report .ok{border-left:5px solid #218066}
 textarea{font:14px/1.45 Consolas,monospace;width:100%;height:145px;resize:vertical;border:none;background:#f5f7f3;padding:10px;margin-top:10px}
 summary{cursor:pointer;font-size:14px;color:#385a55}details{margin-top:6px}
@@ -61,7 +61,7 @@ main{padding:18px 0 38px}nav{padding:13px 0}.intro h1{font-size:clamp(24px,3vw,3
 <header><nav><strong><i>⌁</i> PinTrace</strong><span>EPCB2　/　PROTEL2　　● 离线复核</span></nav></header>
 <main>
 <div class="line intro"><h1>改板后，哪些引脚换了连接？</h1><button id="config" aria-expanded="false">导入工程 / 配置保护</button></div>
-<div class="tabs" id="cases"><b>演示</b><button data-case="board">焊盘与走线</button><button data-case="mixed">测试点 + 误换线</button><button data-case="planned">按计划新增</button><button data-case="swap">串口对调</button><button data-case="merged">电源网合并</button><button data-case="renamed">仅改名</button><button data-case="base">无变化</button></div>
+<div class="tabs" id="cases"><b>演示</b><button data-case="board">焊盘与走线</button><button data-case="break">网表没变，走线断了</button><button data-case="series">电阻后换线</button><button data-case="mixed">测试点 + 误换线</button><button data-case="planned">按计划新增</button><button data-case="swap">串口对调</button><button data-case="merged">电源网合并</button><button data-case="renamed">仅改名</button><button data-case="base">无变化</button></div>
 <section id="setup" hidden>
 <p>选择嘉立创工程 pcb 目录里的 .epcb2 板文件，或导出的 Protel2 网表。文件只在本机处理。</p>
 <div class="inputs">
@@ -73,11 +73,16 @@ main{padding:18px 0 38px}nav{padding:13px 0}.intro h1{font-size:clamp(24px,3vw,3
 <label>保护器件或引脚<input id="protect" type="text" spellcheck="false" placeholder="如 J1,U1-3"></label>
 <label>允许新增的引脚及网络<input id="allow" type="text" spellcheck="false" placeholder="如 TP1-1=TX"></label>
 </div>
-<p>以基准版为准，保护网络名称和同网引脚。多个条件用逗号隔开，两栏留空可只看差异。</p>
+<div class="line" style="margin-top:10px">
+<input id="intentInput" type="text" spellcheck="false" placeholder="确定性意图规则，如：保护 J1，允许在 TX 上新增 TP1-1" style="flex:1;min-width:220px;margin:0;border:1px solid #bdd0c8;border-radius:6px;padding:8px;font:14px system-ui,sans-serif">
+<button type="button" id="compileIntentBtn">预览规则</button>
+<button type="button" class="primary" id="applyIntent" hidden>确认并复核</button>
+</div>
+<p id="intentHint" aria-live="polite">以基准版为准，保护网络名称和同网引脚。多个条件用逗号隔开，两栏留空可只看差异。</p>
 </section>
 </section>
 <div class="line status" id="banner" aria-live="polite"><div><b id="summary"></b><p id="desc"></p></div><button id="save" disabled>导出 JSON ↓</button></div>
 <div id="report"></div>
-<footer>仅比较显式连接。位号重排、器件替换和网络改名均需结合原理图复核。结果不能替代 DRC 或电气安全检查。<br>PinTrace　/　技术验证版　·　演示网表为手写样例</footer>
+<footer>铜连通按已识别的几何记录估算。位号重排、器件替换和网络改名均需结合原理图复核。结果不能替代 DRC 或电气安全检查。<br>PinTrace　/　技术验证版　·　演示网表为手写样例</footer>
 </main>
-<script src="pcb.js"></script><script src="engine.js"></script><script src="samples.js"></script><script src="lab.js"></script><script src="board.js"></script><script src="ui.js"></script></html>
+<script src="copper.js"></script><script src="pcb.js"></script><script src="chain.js"></script><script src="intent.js"></script><script src="engine.js"></script><script src="samples.js"></script><script src="lab.js"></script><script src="board.js"></script><script src="ui.js"></script></html>
