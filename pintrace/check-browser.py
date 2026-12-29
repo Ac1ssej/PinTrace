@@ -1,11 +1,15 @@
 """Optional local smoke tests in an isolated Chromium profile. No packages."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import shutil, subprocess, sys, os
+import shutil, subprocess, sys, os, hashlib, base64, argparse
 
 root = Path(__file__).resolve().parent
-browser = sys.argv[1] if len(sys.argv)>1 else os.path.join(
-    os.environ.get('PROGRAMFILES', ''), 'Google', 'Chrome', 'Application', 'chrome.exe')
+parser=argparse.ArgumentParser()
+parser.add_argument('browser', nargs='?', default=os.path.join(
+    os.environ.get('PROGRAMFILES', ''), 'Google', 'Chrome', 'Application', 'chrome.exe'))
+parser.add_argument('--live',type=Path,help='Standalone HTML made from four live snapshots')
+args=parser.parse_args()
+browser=args.browser
 with TemporaryDirectory() as work:
     d = Path(work)
     for n in ('copper.js','pcb.js','chain.js','intent.js','engine.js','samples.js','lab.js','board.js','ui.js'):
@@ -47,6 +51,10 @@ with TemporaryDirectory() as work:
     check(last.status==='same' && last.copperDiff.newlyOpened[0].net==='TX' && PinTrace.exitCode(last)===5,'physical open');
     check(document.querySelector('.details strong').textContent==='J1-3','open location');
     document.querySelector('[data-case=planned]').click();
+    document.querySelector('[data-case=width]').click();
+    check(last.status==='same'&&PinTrace.exitCode(last)===4&&byId('report').innerText.includes('实测 6 mil'),'width');
+    document.querySelector('.focus-trace').click();
+    document.querySelector('[data-case=planned]').click();
     const original=review;
     byId('allow').value='';
     byId('allow').dispatchEvent(new Event('input'));
@@ -83,3 +91,31 @@ with TemporaryDirectory() as work:
         print(result.stderr[-850:],result.stdout[-1300:])
         sys.exit(1)
     print('Browser smoke passed: intent confirmation, missing copper, series swap, broken trace, demos, malformed input, mixed-source guard, rerender, widths.')
+    if args.live:
+        script="""
+        const clicked=[...document.querySelectorAll('#steps button')];
+        if(clicked.length!==4)throw Error('steps');
+        for(const [i,expected] of ['PASS','FAIL','FAIL','PASS'].entries()){
+          clicked[i].click();
+          if(last.verification.verdict!==expected||last.status!=='same'||last.nativeStage.drc.failedItems!==0)throw Error('stage '+i);
+          if(i===1&&!(last.nativeStage.drc.totalCount===0&&last.verification.violations[0].code==='TRACE_TOO_NARROW'))throw Error('width');
+          if(i===2&&!(last.nativeStage.ratlines>0&&last.copperDiff.newlyOpened[0].net==='SWCLK'))throw Error('open');
+          document.querySelector('.focus-trace').click();
+        }
+        fields[1].dispatchEvent(new Event('input'));
+        if(!byId('loop').hidden||last.nativeStage)throw Error('stale native data');
+        buttons[0].click();
+        if(last.moved.length!==2)throw Error('USB');
+        document.body.dataset.liveSmoke='passed';
+        """
+        digest=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        live=args.live.read_text(encoding='utf8').replace("script-src ","script-src 'sha256-"+digest+"' ",1)
+        target=d/'live.html'
+        target.write_bytes((live+'<script>'+script+'</script>').encode())
+        result=subprocess.run([browser,'--headless','--no-first-run','--disable-background-networking',
+            '--disable-extensions','--disable-gpu','--user-data-dir='+str(d/'profile2'),
+            '--dump-dom',target.as_uri()],capture_output=True,timeout=60,check=True)
+        if b'data-live-smoke="passed"' not in result.stdout:
+            print(result.stderr[-500:],result.stdout[-650:])
+            sys.exit(1)
+        print('Live replay passed: four measured stages, trace focus, stale evidence removal, USB switch.')

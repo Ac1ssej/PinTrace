@@ -16,6 +16,12 @@ function clearIntent(){
 const source=['demo','demo'];
 const version=[0,0];
 let last,review,dispose;
+const live=globalThis.liveReview;
+let liveIndex=null;
+function closeLoop(){
+  liveIndex=null;
+  byId('loop').hidden=true;
+}
 byId('config').onclick=()=>{
   const setup=byId('setup');
   setup.hidden=!setup.hidden;
@@ -43,6 +49,11 @@ function render(rulesOnly=false){
     if(source.includes('demo') && source.includes('file')) throw Error('请再选择另一版网表，避免与演示数据混用');
     if(!review)review=PinTrace.prepare(fields[0].value,fields[1].value);
     const r=review(activeIntent ? {intent:activeIntent} : {protect:rules[0].value,allow:rules[1].value});
+    if(liveIndex!==null){
+      const stage=live.evidence.stages[liveIndex];
+      if(r.verification?.verdict!==stage.verdict||r.status!==stage.logical)throw Error('本次复算与实机记录不符，请检查输入');
+      r.nativeStage=stage;
+    }
     byId('banner').className='line status '+r.status;
     byId('summary').textContent={changed:'连接发生变化，请复核',same:'列出的引脚连接和网络名一致',renamed:'连接分组一致，网络名称有变化'}[r.status];
     byId('desc').textContent='网络数 '+r.oldNets+' → '+r.newNets+'　/　引脚数 '+r.oldPins+' → '+r.newPins+'　/　改名 '+r.renames.length+' 组';
@@ -54,6 +65,7 @@ function render(rulesOnly=false){
       byId('desc').textContent+='　/　'+r.intentSpec.humanSummary.join(' · ');
       const path=(via,pin)=>[...via,pin].join(' → ');
       const explain=x=>{
+        if(x.code==='TRACE_TOO_NARROW')return [x.net,'第 '+x.line+' 行 · L'+x.layer+'　实测 '+x.actual+' mil，约定下限 '+x.minimum+' mil'];
         if(x.broken)return [x.pin,'原路径 '+(x.broken.map(c=>path(c.via,c.to)).join('、')||'无')+
           '　/　新路径 '+(x.retargeted.map(e=>path(e.via,e.pin)).join('、')||'无')];
         if(x.lost)return [x.pin,'缺少 '+(x.lost.join('、')||'无')+'　/　意外接入 '+(x.unexpected.join('、')||'无')];
@@ -64,7 +76,7 @@ function render(rulesOnly=false){
       };
       section('契约检查发现的变化',v.violations,explain,'priority');
       section('缺少物理连通证据',v.indeterminate,x=>[x.net||'实铜检查',
-        ({NO_BOARD_GEOMETRY:'网表不含板图，请提供已布线的 .epcb2 文件。',UNROUTED_BOARD:'未检测到布线记录。',
+        ({NO_WIDTH_EVIDENCE:'未找到可核对线宽的走线记录。',NO_BOARD_GEOMETRY:'网表不含板图，请提供已布线的 .epcb2 文件。',UNROUTED_BOARD:'未检测到布线记录。',
           NO_MULTIPIN_EVIDENCE:'没有多引脚连通证据。',COPPER_INDETERMINATE:'焊盘未定位或缺少实际铺铜记录。'})[x.code]],'priority');
       section('已接受的改动',v.accepted,x=>[x.pin,x.code+' · '+(x.to||x.net)],'ok');
     }else if(r.guard){
@@ -93,7 +105,7 @@ function render(rulesOnly=false){
     }
     if(source.every(s=>s==='demo')){
       const key=buttons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.case;
-      const label=globalThis.realBoard && ['board','break'].includes(key)
+      const label=r.nativeStage?'实机快照 · 离线复算':globalThis.realBoard && ['board','break'].includes(key)
         ? '公开工程副本 · '+(key==='board'?'人为换线':'删除底层第 4698 行走线') : '模拟输入';
       byId('desc').textContent=label+'　/　'+byId('desc').textContent;
     }
@@ -154,10 +166,16 @@ function groups(x){return x.groups.map(g=>g.net+' ('+g.pins.join(', ')+')').join
 function select(key){buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.case===key)))}
 for(const btn of buttons) btn.onclick=()=>{
   const key=btn.dataset.case;
+  closeLoop();
   fromDemo=true;
   clearIntent();
   const boardCase=key==='board'||key==='break';
   rules[0].value=key==='renamed'?'':boardCase&&globalThis.realBoard?'USB1':'J1';
+  if(key==='width'){
+    rules[0].value='J1-3';
+    activeIntent=byId('intentInput').value='保护 J1-3，要求最小线宽 7 mil';
+    hint.textContent='演示规则已启用 · '+activeIntent;
+  }
   if(key==='series'){
     activeIntent=byId('intentInput').value='保护 J1，追踪链路';
     hint.textContent='演示规则已启用 · '+activeIntent;
@@ -169,7 +187,10 @@ for(const btn of buttons) btn.onclick=()=>{
     source[i]='demo';
     uploads[i].value='';
     const name=i?key:'base';
-    if(boardCase){
+    if(key==='width'){
+      f.value=widthDemo(i===1);
+      titles[i].textContent='教学板 · '+(i?'局部线宽 6 mil':'原线宽 7 mil');
+    }else if(boardCase){
       const base=globalThis.realBoard?.[0]??teachingBoard(false);
       f.value=i===0?base:key==='break'?breakTrace(base,!!globalThis.realBoard):(globalThis.realBoard?.[1]??teachingBoard(true));
       titles[i].textContent=(globalThis.realBoard?'RA6E2':'教学板')+' · '+(i?'测试副本':'基准版');
@@ -180,8 +201,9 @@ for(const btn of buttons) btn.onclick=()=>{
   });
   render();
 };
-for(const input of rules)input.oninput=()=>{clearIntent();fromDemo=false;render(true)};
+for(const input of rules)input.oninput=()=>{closeLoop();clearIntent();fromDemo=false;render(true)};
 function suspendReport(message){
+  closeLoop();
   dispose?.();dispose=null;last=null;
   byId('save').disabled=true;
   byId('report').replaceChildren();
@@ -223,6 +245,7 @@ byId('applyIntent').onclick=()=>{
 };
 fields.forEach((f,i)=>{
   f.oninput=()=>{
+    closeLoop();
     version[i]++;
     source[i]='edited';
     titles[i].textContent='手动编辑';
@@ -232,6 +255,7 @@ fields.forEach((f,i)=>{
   uploads[i].onchange=async e=>{
     const file=e.target.files[0];
     if(!file)return;
+    closeLoop();
     if(fromDemo){if(!byId('intentInput').value||activeIntent)clearIntent();for(const rule of rules)rule.value='';fromDemo=false;}
     select('');
     const stamp=++version[i];
@@ -259,4 +283,40 @@ byId('save').onclick=()=>{
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-buttons[0].click();
+if(live){
+  const {evidence,boards}=live;
+  const labels=['01　基准','02　收窄','03　断路','04　恢复'];
+  const details=[
+    '冻结 H1-2 的连接和 8 mil 线宽下限。下方板图可切换基准版与本阶段快照。',
+    '底层 SWCLK 从 8 mil 收窄至 7 mil。原生 DRC 通过，项目约定要求至少 8 mil。',
+    '线宽已恢复，走线端点缩短 100 mil。原生 DRC 报告连接错误，H1-2 与 U1-24 在模型中分离。',
+    '恢复原始端点后重新落盘。保护契约、飞线与原生 DRC 再次通过。'
+  ];
+  const entry=element(byId('cases'),'button','实机四步回放');
+  byId('cases').prepend(entry);
+  const steps=evidence.stages.map((stage,i)=>{
+    const b=element(byId('steps'),'button',labels[i]);
+    element(b,'small','DRC '+stage.drc.totalCount+'　飞线 '+stage.ratlines+'　'+(stage.verdict==='PASS'?'通过':'拦截'));
+    b.onclick=()=>{
+      clearIntent();select('');fromDemo=true;liveIndex=i;
+      steps.forEach((el,k)=>el.setAttribute('aria-pressed',String(k===i)));
+      byId('loop').hidden=false;
+      byId('loopVersion').textContent='嘉立创专业版 '+evidence.version+' · 运行记录';
+      byId('loopNote').textContent=details[i];
+      byId('loopHash').textContent='DRC 与飞线为采集值，PinTrace 在本页重算。契约 '+evidence.contractFingerprint+
+        ' · 快照 SHA-256 '+stage.hash+' · 底层第 '+stage.track.line+' 行';
+      fields.forEach((f,k)=>{
+        version[k]++;source[k]='demo';uploads[k].value='';
+        titles[k].textContent='实机快照 · '+labels[k?i:0];
+        f.value=boards[k?i:0];
+      });
+      rules[0].value='H1-2';rules[1].value='';
+      activeIntent=byId('intentInput').value=evidence.intent;
+      hint.textContent='实机实验规则 · '+activeIntent;
+      render();
+    };
+    return b;
+  });
+  entry.onclick=()=>steps[1].click();
+  entry.click();
+}else buttons[0].click();

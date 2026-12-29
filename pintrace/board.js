@@ -25,6 +25,12 @@ function showBoard(root,review,report){
   for(const net of report.copperDiff?.newlyOpened||[]){
     for(const island of net.islands)for(const p of island)if(!notices.has(p.pin))notices.set(p.pin,'断路 · '+net.net);
   }
+  const widthIssues=report.verification?.violations.filter(v=>v.code==='TRACE_TOO_NARROW')||[];
+  const native=report.nativeStage?.track;
+  const target=native ? {net:'SWCLK',layer:native.layer,start:[native.startX,native.startY],end:[native.endX,native.endY],actual:native.lineWidth} : widthIssues[0];
+  if(target)for(const pin of review.parsed[1].nets.get(target.net)||[]) {
+    if(!notices.has(pin))notices.set(pin,widthIssues.length?'线宽低于约定':target.net);
+  }
   const first=layouts[side].points[0].pin;
   let chosen=notices.keys().next().value||first;
   let frame,drag,hover,searchText='';
@@ -76,6 +82,12 @@ function showBoard(root,review,report){
     if(center)focus();
     inspect(); draw();
   }
+  function focusTrace(){
+    const [x,y]=target.start,[ex,ey]=target.end;
+    frame.cx=(x+ex)/2;frame.cy=(y+ey)/2;
+    frame.scale=Math.max(frame.base,Math.min(frame.base*90,(width()-66)/Math.max(200,Math.abs(x-ex)+160),(height()-100)/Math.max(130,Math.abs(y-ey)+60)));
+    draw();
+  }
   button(controls,'−',()=>zoom(0.65)).ariaLabel='缩小';
   button(controls,'+',()=>zoom(1.6)).ariaLabel='放大';
   button(controls,'定位',focus);
@@ -83,6 +95,7 @@ function showBoard(root,review,report){
   const title=el(info,'div','insight-header');
   el(title,'b','','焊盘复核');
   const count=el(title,'span','');
+  if(target)button(info,'定位 '+target.net+' · '+target.actual+' mil',focusTrace).className='focus-trace';
   const finder=el(info,'input','finder');
   finder.placeholder='查找引脚，如 USB1-5';
   finder.setAttribute('aria-label','查找焊盘');
@@ -170,6 +183,21 @@ function showBoard(root,review,report){
       }else c.lineTo(sx(t.ex),sy(t.ey));
       c.stroke();
     }
+    if(target && side===1){
+      const {start:[x,y],end:[ex,ey]}=target;
+      c.save();
+      c.strokeStyle=widthIssues.length?'#ff9860':'#cbff72';
+      c.lineWidth=Math.max(4,target.actual*s);
+      c.beginPath();c.moveTo(sx(x),sy(y));c.lineTo(sx(ex),sy(ey));c.stroke();
+      if(report.nativeStage?.key==='gap'){
+        const original=layouts[0].tracks.find(t=>t.net===target.net&&t.layer===target.layer&&t.x===x&&t.y===y);
+        if(original){
+          c.setLineDash([4,5]);c.lineWidth=3;c.strokeStyle='#ff886e';
+          c.beginPath();c.moveTo(sx(ex),sy(ey));c.lineTo(sx(original.ex),sy(original.ey));c.stroke();
+        }
+      }
+      c.restore();
+    }
     if(layout.vias?.length){
       for(const v of layout.vias){
         const x=sx(v.x),y=sy(v.y);
@@ -247,8 +275,8 @@ function showBoard(root,review,report){
   };
   canvas.onpointercancel=()=>{drag=null};
   canvas.onpointerleave=()=>{hover=null;update()};
-  fit(); inspect();
-  const observer=new ResizeObserver(()=>{if(canvas.isConnected)fit()});
+  fit(); inspect();if(target)focusTrace();
+  const observer=new ResizeObserver(()=>{if(canvas.isConnected){fit();if(target)focusTrace();}});
   observer.observe(canvas);
   return ()=>{observer.disconnect();cancelAnimationFrame(pending)};
 }

@@ -66,6 +66,7 @@ function run(binary,project,sheet,board,dest,protect='',cli=invoke,take=capture)
   return {...result,sessionClosed:true};
 }
 module.exports=run;
+module.exports.invoke=invoke;
 if(require.main===module){
   try{
     const result=run(...process.argv.slice(2,8));

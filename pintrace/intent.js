@@ -7,7 +7,7 @@ const IntentCompiler = (() => {
   function splitClauses(text) {
     return String(text || '')
       .split(/[\r\n;；。]+/)
-      .flatMap(part => part.split(/(?:,|，)(?=\s*(?:保护|锁定|保持|冻结|允许|新增|移除|删除|改名|重命名|检查|要求|追踪|(?:protect|lock|keep|freeze|allow|permit|trace|require|check)\b))/i))
+      .flatMap(part => part.split(/(?:,|，)(?=\s*(?:保护|锁定|保持|冻结|允许|新增|移除|删除|改名|重命名|检查|要求|最小线宽|追踪|(?:protect|lock|keep|freeze|allow|permit|trace|require|check)\b))/i))
       .map(s => s.trim())
       .filter(Boolean);
   }
@@ -41,6 +41,16 @@ const IntentCompiler = (() => {
 
     for (const clause of clauses) {
       let matched = false;
+
+      const width = clause.match(/^(?:(?:要求)?最小线宽|require\s+min(?:imum)?\s+(?:track\s+)?width)\s*(\d+(?:\.\d+)?)\s*mil$/i);
+      if (width) {
+        const mil=Number(width[1]);
+        if (checks.minWidthMil !== undefined || !Number.isFinite(mil) || mil<=0)
+          throw Error('最小线宽只允许声明一次，必须为正数，单位 mil');
+        checks.minWidthMil=mil;
+        parsedClauses.push({kind:'min_width',mil,raw:clause});
+        matched=true;
+      }
 
       // 1. Require physical copper check
       if (/^(?:要求|检查|启用|开启)?\s*(?:(?:物理铜|实铜|铜皮)(?:连通性?)?|连通性|(?:require\s+|check\s+)?copper(?:\s+connectivity)?)$/i.test(clause)) {
@@ -132,6 +142,7 @@ const IntentCompiler = (() => {
       allow.addPins.length ? '允许新增：' + allow.addPins.map(a => a.pin + '=' + a.net).join('、') : '允许新增：无',
       allow.removePins.length ? '允许移除：' + allow.removePins.join('、') : null,
       allow.renameNets.length ? '允许改名：' + allow.renameNets.map(r => r.from + '→' + r.to).join('、') : null,
+      checks.minWidthMil ? '受保护网络最小线宽：' + checks.minWidthMil + ' mil' : null,
       '信号链路核对：' + (checks.checkSeriesChains ? '开启' : '关闭') + ' · 物理实铜连通：' + (checks.requireCopper ? '强制' : '仅检冲突与短路')
     ].filter(Boolean);
 

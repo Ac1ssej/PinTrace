@@ -23,6 +23,8 @@ node pintrace/cli.js freeze pintrace/examples/base.net --intent "$rule" --out ba
 
 先展示编译摘要并与用户授权范围核对。遇到不明确的例外请澄清，避免自行放宽。使用已布线 PCB 时可指定 `--require-copper`。冻结文件只允许新建，保留原件以便复查。位号推断的串联路径不能证明器件电气特性。
 
+对于有明确线宽约定的 PCB，可用 `保护 H1-2，要求最小线宽 8 mil，要求物理铜连通`。线宽只检查保护引脚直接所在网络的 LINE 和 ARC，不推断串联器件另一端、铺铜颈部或制造商规则。低于约定返回 4，缺少证据时报告无法判定。原生 DRC 结果应来自对应版本的客户端实测。可用 `node pintrace/agent-check.js` 独立复查四例 MCP 传输。
+
 ## 修改后验证
 
 ```powershell
@@ -32,7 +34,7 @@ node pintrace/cli.js verify baseline.contract.json pintrace/examples/mixed.net
 
 第一例应通过，第二例应记录违规及 swaps 中的互换脚对。用 `inspect` 单独检查候选 PCB，用 `diff` 检查改前改后差异。验证时报告保护范围、例外、受影响引脚、网络、坐标和不可判定项。保留原生 DRC 与原理图复核。
 
-verify 返回 0 表示契约范围通过，2 表示输入或运行错误，3 表示无法判定，4 表示逻辑契约失败，5 表示物理异常。普通 diff 的 3 表示仅改名。不要把未覆盖范围、不可判定或仅网表核对报告成全板通过。
+verify 返回 0 表示契约范围通过，2 表示输入或运行错误，3 表示无法判定，4 表示逻辑或线宽契约失败，5 表示铜连通异常。普通 diff 的 3 表示仅改名。不要把未覆盖范围、不可判定或仅网表核对报告成全板通过。
 
 ## MCP
 

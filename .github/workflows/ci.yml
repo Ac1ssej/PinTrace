@@ -19,6 +19,8 @@ jobs:
           node-version: '24'
       - name: Run PinTrace deterministic unit & MCP test suite
         run: node --test pintrace/tests.js pintrace/*.test.js
+      - name: Exercise MCP over stdio
+        run: node pintrace/agent-check.js
       - name: Verify CLI subcommands (diff, intent, trace, freeze, verify, mcp --config)
         run: |
           node pintrace/cli.js pintrace/examples/base.net pintrace/examples/planned.net --protect J1 --allow TP1-1=TX > /dev/null

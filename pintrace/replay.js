@@ -29,6 +29,34 @@ assert.equal(raParsed.layout.copper.summary.openNets, 0);
 assert.equal(raParsed.layout.copper.counts.copperTouchedPads, 172);
 console.log('RA6E2 PCB1 copper: 46/46 nets CONNECTED, 172/172 connected pads covered');
 
+// Rebuild only the target edit in memory from the public sample. Do not simulate native DRC.
+{
+  const measured = require('./evidence/RA6E2-loop.json');
+  const { intent, names } = require('./live-loop');
+  assert.equal(measured.intent, intent);
+  assert.deepEqual(measured.stages.map(s=>s.key), names);
+  const lines = ra.split('\n');
+  const row = lines.findIndex(l=>l.startsWith('{"type":"LINE"') && l.includes('"id":"e6038"'));
+  assert.ok(row >= 0);
+  const original = lines[row];
+  const [head, data] = original.split('||');
+  const body = JSON.parse(data.trim().slice(0,-1));
+  assert.deepEqual([body.netName,body.width,body.endX],['SWCLK',8,5404.6245]);
+  for (const stage of measured.stages) {
+    const width = stage.key==='narrow' ? 7 : 8;
+    const endX = body.endX + (stage.key==='gap' ? 100 : 0);
+    lines[row] = head+'||'+JSON.stringify({...body,width,endX})+'|';
+    const candidate = lines.join('\n');
+    const review = require('./engine').prepare(ra,candidate);
+    const r = review({intent});
+    assert.equal(r.status,stage.logical);
+    assert.equal(r.verification.verdict,stage.verdict);
+    assert.equal(review.parsed[1].layout.copper.summary.connectedNets,stage.connected);
+    assert.deepEqual(r.verification.violations.map(v=>[v.code,v.net]),stage.violations.map(v=>[v.code,v.net]));
+  }
+  console.log('RA6E2 SWCLK: four offline contract results match the live record (native DRC not run)');
+}
+
 for (const file of ['PCB1_1.epcb2', 'PCB2.epcb2', 'PCB3.epcb2']) {
   const r = compare(ra, read(file), { protect: 'USB1' });
   assert.equal(r.status, 'same');
@@ -105,7 +133,10 @@ assert.equal(x86.layout.copper.layersUsed.length, 4);
 const summary = x86.layout.copper.summary;
 assert.equal(summary.connectedNets + summary.openNets + summary.indeterminateNets, 1054);
 assert.deepEqual([summary.connectedNets,summary.openNets,summary.copperConflicts,summary.foreignShorts],
-  [1051,3,0,10]);
+  [1054,0,0,10]);
+const suspectLines=[61319,61324,61326,61328,61330];
+assert.deepEqual([...new Set(x86.layout.copper.shorts.flatMap(s=>s.lines).filter(n=>suspectLines.includes(n)))].sort(),suspectLines);
+assert.ok(x86.layout.copper.shorts.every(s=>s.lines.some(n=>suspectLines.includes(n))));
 console.log('X86-PC findings for review:', summary);
 console.log('X86-PC (4L CRDT):', x86.stats.components, 'comps,', x86.crdt.tombstones, 'tombstones replayed,',
   x86.layout.copper.summary.connectedNets + '/' + x86.layout.copper.summary.multiPinNets, 'nets CONNECTED');

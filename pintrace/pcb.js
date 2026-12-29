@@ -123,7 +123,7 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
   if (_copper) {
     copper = _copper.analyzeCopper({
       points, tracks, vias, fills, pours, pouredIslands, pouredSpokes,
-      copperLayers, nets, padRecords: pads.length
+      copperLayers, nets, padRecords: pads.length, incompleteTracks: extras.incompleteTracks
     });
   }
 
@@ -142,7 +142,7 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
 
   return {
     points, byPin, tracks, vias, fills, pours, pouredIslands, pouredSpokes,
-    outline, copperLayers, layerNames, conflicts, copper
+    outline, copperLayers, layerNames, conflicts, copper, incompleteTracks: extras.incompleteTracks
   };
 }
 
@@ -367,12 +367,14 @@ function parseBoard(text, label) {
     }
   }
 
-  const tracks = [];
+  const tracks = [], incompleteTracks = [];
   for (const { body, line: lno, type } of lineMap.values()) {
     const { startX: x, startY: y, endX: ex, endY: ey, layerId: layer, netName: net, width, angle } = body;
-    if ([x, y, ex, ey, width].every(Number.isFinite)) {
+    if ([x, y, ex, ey, width].every(Number.isFinite) && width > 0) {
       usedCopperLayers.add(layer);
       tracks.push({ x, y, ex, ey, layer, net: net || '', width, line: lno, angle: type === 'ARC' ? angle : 0 });
+    } else if (net) {
+      incompleteTracks.push({net, layer, line: lno, type});
     }
   }
 
@@ -491,7 +493,7 @@ function parseBoard(text, label) {
   const finalCopperLayers = [...usedCopperLayers].sort((a, b) => a - b);
   const layout = locatePads(pads, components, attrs, devices, library, tracks, outline, {
     vias, fills, pours, pouredIslands, pouredSpokes,
-    copperLayers: finalCopperLayers, layerNames, nets
+    copperLayers: finalCopperLayers, layerNames, nets, incompleteTracks
   });
 
   // Component metadata map by Designator (useful for signal-chain passive detection)

@@ -76,9 +76,23 @@ function breakTrace(board, real) {
   return lines.join('\n');
 }
 
+// Two routed signals for width checks, without the unrelated example power circuitry.
+function widthDemo(narrow) {
+  return teachingBoard(false).split('\n').filter(row=>{
+    const [head,body]=row.split('||');
+    const type=JSON.parse(head).type, item=JSON.parse(body.slice(0,-1));
+    if(type==='LINE')return ['TX','RX'].includes(item.netName);
+    if(type==='PAD_NET')return ['TX','RX'].includes(item.padNet);
+    return true;
+  }).map(row=>narrow&&row.includes('"netName":"TX"')&&row.includes('"startX":269') ?
+    row.replace('"width":7','"width":6') : row).join('\n');
+}
 function seriesDemo(swap) {
   return ['(\nTX\nJ1-3\nR1-1\n)', '(\nRX\nJ1-4\nR2-1\n)',
     '(\nMCU_TX\nR1-2\n' + (swap ? 'U1-3' : 'U1-2') + '\n)',
     '(\nMCU_RX\nR2-2\n' + (swap ? 'U1-2' : 'U1-3') + '\n)'].join('\n');
 }
-if(typeof module!=='undefined')module.exports=teachingBoard;
+if(typeof module!=='undefined'){
+  module.exports=teachingBoard;
+  module.exports.widthDemo=widthDemo;
+}

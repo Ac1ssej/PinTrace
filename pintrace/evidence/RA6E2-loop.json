@@ -1,0 +1,165 @@
+{
+  "schema": "pintrace.live-loop/v1",
+  "version": "4.1.128",
+  "intent": "保护 H1-2，要求最小线宽 8 mil，要求物理铜连通",
+  "contractFingerprint": "054e254a",
+  "stages": [
+    {
+      "key": "baseline",
+      "ok": true,
+      "logical": "same",
+      "track": {
+        "layer": 2,
+        "line": 4652,
+        "startX": 5849.6245,
+        "startY": -2435,
+        "endX": 5404.6245,
+        "endY": -2435,
+        "lineWidth": 8
+      },
+      "drc": {
+        "state": "passed",
+        "totalCount": 0,
+        "failedItems": 0,
+        "groups": [],
+        "types": []
+      },
+      "ratlines": 0,
+      "connected": 46,
+      "verdict": "PASS",
+      "violations": [],
+      "hash": "6b115e6b10ff2d6b0508b108bd6fa189b7a0143444cbf2a65760c7d41002a84f"
+    },
+    {
+      "key": "narrow",
+      "ok": true,
+      "logical": "same",
+      "track": {
+        "layer": 2,
+        "line": 4654,
+        "startX": 5849.6245,
+        "startY": -2435,
+        "endX": 5404.6245,
+        "endY": -2435,
+        "lineWidth": 7
+      },
+      "drc": {
+        "state": "passed",
+        "totalCount": 0,
+        "failedItems": 0,
+        "groups": [],
+        "types": []
+      },
+      "ratlines": 0,
+      "connected": 46,
+      "verdict": "FAIL",
+      "violations": [
+        {
+          "code": "TRACE_TOO_NARROW",
+          "net": "SWCLK",
+          "layer": 2,
+          "line": 4654,
+          "minimum": 8,
+          "actual": 7,
+          "start": [
+            5849.6245,
+            -2435
+          ],
+          "end": [
+            5404.6245,
+            -2435
+          ]
+        }
+      ],
+      "hash": "dbcb3bacc9238e0e6cee0c9ed06163f0ec6dca5e2e7f4437e25267242617b65e"
+    },
+    {
+      "key": "gap",
+      "ok": true,
+      "logical": "same",
+      "track": {
+        "layer": 2,
+        "line": 4654,
+        "startX": 5849.6245,
+        "startY": -2435,
+        "endX": 5504.6245,
+        "endY": -2435,
+        "lineWidth": 8
+      },
+      "drc": {
+        "state": "failed",
+        "totalCount": 2,
+        "failedItems": 0,
+        "groups": [
+          {
+            "name": "Connection Error",
+            "count": 1
+          }
+        ],
+        "types": [
+          "No Connection",
+          "No Connection"
+        ]
+      },
+      "ratlines": 1,
+      "connected": 45,
+      "verdict": "FAIL",
+      "violations": [
+        {
+          "code": "PHYSICAL_OPEN_CIRCUIT",
+          "net": "SWCLK",
+          "islandCount": 2,
+          "pinCount": 2,
+          "islands": [
+            [
+              {
+                "pin": "H1-2",
+                "x": 5954.6245,
+                "y": -2600,
+                "layer": 1
+              }
+            ],
+            [
+              {
+                "pin": "U1-24",
+                "x": 4959.04206,
+                "y": -2632.53446,
+                "layer": 1
+              }
+            ]
+          ]
+        }
+      ],
+      "hash": "3fdd4da8d00e49cfea713a5ecaa372366659cf47e5a619393fa657986a3db259"
+    },
+    {
+      "key": "restored",
+      "ok": true,
+      "logical": "same",
+      "track": {
+        "layer": 2,
+        "line": 4654,
+        "startX": 5849.6245,
+        "startY": -2435,
+        "endX": 5404.6245,
+        "endY": -2435,
+        "lineWidth": 8
+      },
+      "drc": {
+        "state": "passed",
+        "totalCount": 0,
+        "failedItems": 0,
+        "groups": [],
+        "types": []
+      },
+      "ratlines": 0,
+      "connected": 46,
+      "verdict": "PASS",
+      "violations": [],
+      "hash": "7cdc23296504f9c223e8ee6200da539d12dd3fe8da3586b72e2925fd011fb713"
+    }
+  ],
+  "sessionClosed": true,
+  "sourceUnchanged": true,
+  "passed": true
+}

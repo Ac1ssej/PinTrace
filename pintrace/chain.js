@@ -205,6 +205,10 @@ const ChainEngine = (() => {
       requireZeroConflicts: options.requireZeroConflicts !== false
     };
 
+    if (options.minWidthMil !== undefined) {
+      if (!Number.isFinite(options.minWidthMil) || options.minWidthMil<=0) throw Error('最小线宽必须为正数');
+      checks.minWidthMil=options.minWidthMil;
+    }
     const pinSpecs = [];
     for (const pin of resolved.pins) {
       const trace = tracePin(parsed, pin, { byComp, passThrough }, maxHops);
@@ -404,6 +408,25 @@ const ChainEngine = (() => {
     // Physical copper verification when PCB geometry is present
     const indeterminate = [];
     const copper = candidateParsed.layout?.copper;
+    if (checks.minWidthMil !== undefined) {
+      const observed=new Set();
+      const minimum=checks.minWidthMil;
+      for(const t of candidateParsed.layout?.tracks || []) {
+        if(!protectedNetsChecked.has(t.net))continue;
+        observed.add(t.net);
+        if(t.width<minimum)violations.push({
+          code:'TRACE_TOO_NARROW',net:t.net,layer:t.layer,line:t.line,minimum,actual:t.width,
+          start:[t.x,t.y],end:[t.ex,t.ey]
+        });
+      }
+      if(!protectedNetsChecked.size)indeterminate.push({code:'NO_WIDTH_EVIDENCE'});
+      for (const t of candidateParsed.layout?.incompleteTracks || []) {
+        if (protectedNetsChecked.has(t.net)) indeterminate.push({code:'INCOMPLETE_TRACK', ...t});
+      }
+      for(const net of protectedNetsChecked) {
+        if(!observed.has(net))indeterminate.push({code:'NO_WIDTH_EVIDENCE',net});
+      }
+    }
     if (copper) {
       if (checks.requireZeroConflicts !== false && copper.conflicts.length) {
         for (const c of copper.conflicts) {

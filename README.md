@@ -6,9 +6,22 @@
 
 面向硬件开发者、板卡评审人员和 AI 改板流程。工具生态赛道，开发过程有 AI 辅助。运行时不依赖模型、云端账号或付费 API。浏览器比较在本地进行。CLI 联动依赖嘉立创专业版。
 
+## 真实案例 · DRC 通过，为什么仍要退回这次改板？
+
+在嘉立创专业版 4.1.128 的 RA6E2 工程副本里，对 H1-2 的 SWCLK 约定最小线宽 8 mil。用客户端 API 把一段底层走线改成 7 mil 并保存，原生 DRC 报告 0 项违规，PinTrace 在落盘快照第 4654 行指出线宽不满足约定。这个下限是实验预先指定的项目要求，不能据此认定原生 DRC 漏检或 7 mil 不可制造。
+
+| 客户端操作 | 逻辑连接 | 原生 DRC 违规数 | SWCLK 飞线 | PinTrace |
+|---|---|---:|---:|---|
+| 冻结改前状态 | 一致 | 0 | 0 | 通过 |
+| 8 → 7 mil | 一致 | 0 | 0 | 线宽低于约定 |
+| 恢复 8 mil，缩短 100 mil | 一致 | 2 | 1 | H1-2 与 U1-24 分离 |
+| 恢复原端点 | 一致 | 0 | 0 | 通过 |
+
+[查看本次实机记录](pintrace/evidence/RA6E2-loop.json) · [复现实机改板与离线回放](#live-loop) · [几何模型、告警与限制](pintrace/VALIDATION.md)
+
 ## 60 秒试用
 
-双击 [pintrace/index.html](pintrace/index.html)，无需安装软件或启动服务器。
+下载仓库后双击 [pintrace/index.html](pintrace/index.html)，无需安装软件或启动服务器。先选“线宽低于约定”，点击“定位 TX”查看低于 7 mil 的线段。此例使用手写的 6 mil 教学输入。
 
 1. 打开“焊盘与走线”，选中 J1-3，切换基准版与新版。两边网络数都没变，焊盘网名与原走线却出现冲突。鼠标滚轮缩放、拖动平移，点击“定位”放大。
 2. 选“网表没变，走线断了”。切换基准版与新版，查看同一网络被分成哪几组。再选“电阻后换线”，看 J1 的直接连接保持不变，R1 后面的终点从 U1-2 变成 U1-3。
@@ -20,7 +33,7 @@
 
 内置演示是合成数据，板图为位置示意。真实工程可用以下方式复现。第三方样例不随代码分发。
 
-## 三种运行方式
+## 运行方式
 
 从仓库根目录执行。Node.js 24 实测，无 npm 安装步骤。下载公开样例及运行可选的浏览器测试需要 Python 3.10+。
 
@@ -87,10 +100,39 @@ node pintrace/project.js "$eda" "$root/RA6E2.eprj3" "$root/sch/Schematic1/P1.esc
 
 也可以在已有会话里手动激活原理图，用 `lceda-pro session list` 确认 ID，再执行 `node pintrace/capture.js "$eda" 实际会话ID 新文件.net`。该命令只导出，不关闭已有会话。参阅[官方 CLI 指南](https://prodocs.lceda.cn/cn/api/guide/cli.html)。
 
+<a id="live-loop"></a>
+### 4. 在独立样例副本上执行四阶段改板
+
+Windows 安装嘉立创专业版并启用 CLI。下面命令先校验公开工程，再在全新目录内创建副本。只对已固定摘要的 RA6E2 PCB1 执行实验。目录已存在时请改用新名字。
+
+```powershell
+python pintrace/fetch-examples.py .local-check/input --project
+$eda = (Get-Command lceda-pro.exe).Source
+$run = '.local-check/loop1'
+node pintrace/live-loop.js "$eda" .local-check/input/RA6E2 "$run"
+node pintrace/live-loop.js --replay "$run"
+node pintrace/make-demo.js .local-check/input/RA6E2/pcb/PCB1.epcb2 "$run/board.html" "$run"
+python pintrace/check-browser.py --live "$run/board.html"
+```
+
+打开 board.html，点“收窄”“断路”“恢复”切换快照。亮色线段是被测走线，断路时虚线表示缩短的部分。离线回放重新执行 PinTrace，原生 DRC 和飞线使用当次采集的数据。重新运行第一条 Node 命令才会重新调用客户端。快照和 HTML 包含第三方样例，请留在本地。
+
+实验程序会创建并关闭专用后台会话。生成 baseline.contract.json、四份板文件与逐步结果、evidence.json。返回 0 表示四阶段符合预期，包括两次预期的拦截。1 表示有结果与预期不同，2 表示输入、客户端或复核出错。脚本只按固定步骤修改并恢复指定走线，不具备通用自动修板能力。失败时请保留副本排查。
+
+### 5. 通过真实 stdio 进程复测 MCP
+
+```powershell
+node pintrace/agent-check.js
+```
+
+命令启动本地 MCP 服务，完成握手和工具发现，依次执行允许新增、夹带换线、缺少物理证据、线宽低于约定四个案例。预期工具结果码为 0、4、3、4。该自动化测试本身不调用模型。
+
 ## 目标验收表
 
 | 目标 | 复现入口 | 预期结果 |
 |---|---|---|
+| 完成实机四阶段实验 | live-loop.js | 四阶段 PASS、FAIL、FAIL、PASS，sessionClosed 为 true |
+| 复测 MCP 传输 | agent-check.js | 四项符合预期，进程退出 0 |
 | 保留计划内的新增 | planned | 退出 0，accepted 列出 TP1-1 |
 | 阻止夹带换线 | mixed | 退出 4，violations 包含 TX 和 RX |
 | 识别网络意外合并 | merged | 退出 1，GND 合入原 3V3 端点 |
@@ -108,6 +150,7 @@ node pintrace/project.js "$eda" "$root/RA6E2.eprj3" "$root/sch/Schematic1/P1.esc
 
 ```powershell
 node --test pintrace/tests.js pintrace/*.test.js
+node pintrace/agent-check.js
 python pintrace/check-browser.py
 ```
 

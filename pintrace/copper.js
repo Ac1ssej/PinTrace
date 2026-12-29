@@ -269,6 +269,151 @@ const CopperEngine = (() => {
     return false;
   }
 
+  function segNearCircleBoundary(x1, y1, x2, y2, cx, cy, r, tol) {
+    const dMin = pointToSegDist(cx, cy, x1, y1, x2, y2);
+    if (dMin > r + tol) return false;
+    const dMax = Math.max(Math.hypot(x1 - cx, y1 - cy), Math.hypot(x2 - cx, y2 - cy));
+    return dMax >= r - tol;
+  }
+
+  function segNearRingEdge(x1, y1, x2, y2, ring, tol) {
+    const bb = ring.bbox;
+    const sx0 = x1 < x2 ? x1 : x2, sx1 = x1 < x2 ? x2 : x1;
+    const sy0 = y1 < y2 ? y1 : y2, sy1 = y1 < y2 ? y2 : y1;
+    if (sx1 + tol < bb[0] || sx0 - tol > bb[2] || sy1 + tol < bb[1] || sy0 - tol > bb[3]) return false;
+    if (ring.circle) {
+      const [cx, cy, r] = ring.circle;
+      return segNearCircleBoundary(x1, y1, x2, y2, cx, cy, r, tol);
+    }
+    const pts = ring.pts, n = pts.length;
+    if (n > 64) {
+      const idx = buildRingIndex(ring);
+      if (idx) {
+        const lo = Math.max(0, Math.min(idx.buckets - 1, Math.floor((sy0 - tol - idx.y0) * idx.invH)));
+        const hi = Math.max(0, Math.min(idx.buckets - 1, Math.floor((sy1 + tol - idx.y0) * idx.invH)));
+        for (let b = lo; b <= hi; b++) {
+          const list = idx.strips[b];
+          for (let k = 0; k < list.length; k++) {
+            const i = list[k], j = i === 0 ? n - 1 : i - 1;
+            const ax = pts[j][0], ay = pts[j][1], bx = pts[i][0], by = pts[i][1];
+            if ((ax > bx ? ax : bx) < sx0 - tol || (ax < bx ? ax : bx) > sx1 + tol) continue;
+            if ((ay > by ? ay : by) < sy0 - tol || (ay < by ? ay : by) > sy1 + tol) continue;
+            if (segSegDist(x1, y1, x2, y2, ax, ay, bx, by) <= tol) return true;
+          }
+        }
+        return false;
+      }
+    }
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const ax = pts[j][0], ay = pts[j][1], bx = pts[i][0], by = pts[i][1];
+      if ((ax > bx ? ax : bx) < sx0 - tol || (ax < bx ? ax : bx) > sx1 + tol) continue;
+      if ((ay > by ? ay : by) < sy0 - tol || (ay < by ? ay : by) > sy1 + tol) continue;
+      if (segSegDist(x1, y1, x2, y2, ax, ay, bx, by) <= tol) return true;
+    }
+    return false;
+  }
+
+  function segNearIsland(x1, y1, x2, y2, island, tol) {
+    const bb = island.bbox;
+    const sx0 = x1 < x2 ? x1 : x2, sx1 = x1 < x2 ? x2 : x1;
+    const sy0 = y1 < y2 ? y1 : y2, sy1 = y1 < y2 ? y2 : y1;
+    if (sx1 + tol < bb[0] || sx0 - tol > bb[2] || sy1 + tol < bb[1] || sy0 - tol > bb[3]) return false;
+    if (pointInIsland(x1, y1, island) || pointInIsland(x2, y2, island)) return true;
+    for (let i = 0; i < island.subpaths.length; i++) {
+      if (segNearRingEdge(x1, y1, x2, y2, island.subpaths[i], tol)) return true;
+    }
+    return false;
+  }
+
+  function ringCircleBoundaryTouch(ring, circle, tol) {
+    const [cx, cy, r] = circle;
+    const bb = ring.bbox;
+    if (cx + r + tol < bb[0] || cx - r - tol > bb[2] || cy + r + tol < bb[1] || cy - r - tol > bb[3]) return false;
+    const pts = ring.pts, n = pts.length;
+    if (n > 64) {
+      const idx = buildRingIndex(ring);
+      if (idx) {
+        const lo = Math.max(0, Math.min(idx.buckets - 1, Math.floor((cy - r - tol - idx.y0) * idx.invH)));
+        const hi = Math.max(0, Math.min(idx.buckets - 1, Math.floor((cy + r + tol - idx.y0) * idx.invH)));
+        for (let b = lo; b <= hi; b++) {
+          const list = idx.strips[b];
+          for (let k = 0; k < list.length; k++) {
+            const i = list[k], j = i === 0 ? n - 1 : i - 1;
+            const ax = pts[j][0], ay = pts[j][1], bx = pts[i][0], by = pts[i][1];
+            if ((ax > bx ? ax : bx) < cx - r - tol || (ax < bx ? ax : bx) > cx + r + tol) continue;
+            if (segNearCircleBoundary(ax, ay, bx, by, cx, cy, r, tol)) return true;
+          }
+        }
+        return false;
+      }
+    }
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      if (segNearCircleBoundary(pts[j][0], pts[j][1], pts[i][0], pts[i][1], cx, cy, r, tol)) return true;
+    }
+    return false;
+  }
+
+  function ringBoundariesTouch(r1, r2, tol) {
+    const a = r1.bbox, b = r2.bbox;
+    if (a[2] + tol < b[0] || b[2] + tol < a[0] || a[3] + tol < b[1] || b[3] + tol < a[1]) return false;
+    if (r1.circle && r2.circle) {
+      const d = Math.hypot(r1.circle[0] - r2.circle[0], r1.circle[1] - r2.circle[1]);
+      return d <= r1.circle[2] + r2.circle[2] + tol && d >= Math.abs(r1.circle[2] - r2.circle[2]) - tol;
+    }
+    if (r1.circle) return ringCircleBoundaryTouch(r2, r1.circle, tol);
+    if (r2.circle) return ringCircleBoundaryTouch(r1, r2.circle, tol);
+    const small = r1.pts.length <= r2.pts.length ? r1 : r2;
+    const large = small === r1 ? r2 : r1;
+    const lbb = large.bbox;
+    const pts = small.pts, n = pts.length;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const ax = pts[j][0], ay = pts[j][1], bx = pts[i][0], by = pts[i][1];
+      if ((ax > bx ? ax : bx) < lbb[0] - tol || (ax < bx ? ax : bx) > lbb[2] + tol) continue;
+      if ((ay > by ? ay : by) < lbb[1] - tol || (ay < by ? ay : by) > lbb[3] + tol) continue;
+      if (segNearRingEdge(ax, ay, bx, by, large, tol)) return true;
+    }
+    return false;
+  }
+
+  function regionsTouch(regA, regB, tol = CONTACT_TOL) {
+    const a = regA.bbox, b = regB.bbox;
+    if (a[2] + tol < b[0] || b[2] + tol < a[0] || a[3] + tol < b[1] || b[3] + tol < a[1]) return false;
+    const ox0 = Math.max(a[0], b[0]) - tol, oy0 = Math.max(a[1], b[1]) - tol;
+    const ox1 = Math.min(a[2], b[2]) + tol, oy1 = Math.min(a[3], b[3]) + tol;
+    const subsA = [], subsB = [];
+    for (let i = 0; i < regA.subpaths.length; i++) {
+      const sp = regA.subpaths[i], sb = sp.bbox;
+      if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) subsA.push(sp);
+    }
+    if (!subsA.length) return false;
+    for (let i = 0; i < regB.subpaths.length; i++) {
+      const sp = regB.subpaths[i], sb = sp.bbox;
+      if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) subsB.push(sp);
+    }
+    if (!subsB.length) return false;
+
+    for (let i = 0; i < subsA.length; i++) {
+      const pts = subsA[i].pts;
+      for (let k = 0; k < pts.length; k++) {
+        const px = pts[k][0], py = pts[k][1];
+        if (px >= ox0 && px <= ox1 && py >= oy0 && py <= oy1 && pointInIsland(px, py, regB)) return true;
+      }
+    }
+    for (let i = 0; i < subsB.length; i++) {
+      const pts = subsB[i].pts;
+      for (let k = 0; k < pts.length; k++) {
+        const px = pts[k][0], py = pts[k][1];
+        if (px >= ox0 && px <= ox1 && py >= oy0 && py <= oy1 && pointInIsland(px, py, regA)) return true;
+      }
+    }
+    for (let i = 0; i < subsA.length; i++) {
+      for (let j = 0; j < subsB.length; j++) {
+        if (ringBoundariesTouch(subsA[i], subsB[j], tol)) return true;
+      }
+    }
+    return false;
+  }
+
   function segHitsAABB(ax, ay, bx, by, hx, hy) {
     let t0 = 0, t1 = 1;
     const dx = bx - ax, dy = by - ay;
@@ -516,10 +661,12 @@ const CopperEngine = (() => {
 
     // Index regions (small into grid, huge planes into per-layer and per-layer-net lists)
     const largeRegionsByLayerNet = new Map();
+    const regionIsLarge = new Uint8Array(R);
     for (let i = 0; i < R; i++) {
       const reg = regions[i];
       const placed = insertGrid(regionGrid, reg.layer, reg.bbox, i, 48);
       if (!placed) {
+        regionIsLarge[i] = 1;
         let arr = largeRegionsByLayer.get(reg.layer);
         if (!arr) { arr = []; largeRegionsByLayer.set(reg.layer, arr); }
         arr.push(i);
@@ -781,12 +928,48 @@ const CopperEngine = (() => {
       for (let i = 0; i < S; i++) {
         const seg = segs[i];
         if (!seg.net) continue;
-        const tol = seg.hw + 0.6;
-        for (const ri of candidateRegions(seg.layer, seg.bbox, seg.net)) {
+        const endTol = seg.hw + 0.6;
+        const bodyTol = seg.hw + CONTACT_TOL;
+        const qBox = [seg.bbox[0] - 0.6, seg.bbox[1] - 0.6, seg.bbox[2] + 0.6, seg.bbox[3] + 0.6];
+        for (const ri of candidateRegions(seg.layer, qBox, seg.net)) {
+          if (dsu.find(P + i) === dsu.find(P + S + V + ri)) continue;
           const reg = regions[ri];
-          if (!bboxesOverlap(seg.bbox, reg.bbox, tol)) continue;
-          if (pointNearIsland(seg.x1, seg.y1, reg, tol) || pointNearIsland(seg.x2, seg.y2, reg, tol)) {
+          if (!bboxesOverlap(seg.bbox, reg.bbox, 0.6)) continue;
+          if (pointNearIsland(seg.x1, seg.y1, reg, endTol) ||
+              pointNearIsland(seg.x2, seg.y2, reg, endTol) ||
+              segNearIsland(seg.x1, seg.y1, seg.x2, seg.y2, reg, bodyTol)) {
             dsu.unite(P + i, P + S + V + ri);
+          }
+        }
+      }
+      // Same-net, same-layer Region <-> Region exact polygon contact/overlap
+      const checkedRegPairs = new Set();
+      for (let i = 0; i < R; i++) {
+        if (regionIsLarge[i]) continue;
+        const r1 = regions[i];
+        if (!r1.net) continue;
+        const qBox = [r1.bbox[0] - CONTACT_TOL, r1.bbox[1] - CONTACT_TOL, r1.bbox[2] + CONTACT_TOL, r1.bbox[3] + CONTACT_TOL];
+        for (const j of candidateRegions(r1.layer, qBox, r1.net)) {
+          if (j === i) continue;
+          const lo = i < j ? i : j, hi = i < j ? j : i;
+          const pk = lo * 1000003 + hi;
+          if (checkedRegPairs.has(pk)) continue;
+          checkedRegPairs.add(pk);
+          if (dsu.find(P + S + V + i) === dsu.find(P + S + V + j)) continue;
+          if (regionsTouch(r1, regions[j], CONTACT_TOL)) {
+            dsu.unite(P + S + V + i, P + S + V + j);
+          }
+        }
+      }
+      for (const arr of largeRegionsByLayerNet.values()) {
+        for (let a = 0; a < arr.length; a++) {
+          const i = arr[a], r1 = regions[i];
+          for (let b = a + 1; b < arr.length; b++) {
+            const j = arr[b];
+            if (dsu.find(P + S + V + i) === dsu.find(P + S + V + j)) continue;
+            if (regionsTouch(r1, regions[j], CONTACT_TOL)) {
+              dsu.unite(P + S + V + i, P + S + V + j);
+            }
           }
         }
       }
@@ -834,10 +1017,15 @@ const CopperEngine = (() => {
     const openNets = [];
     const indeterminateNets = [];
     const singlePinNets = [];
+    const incompleteNets = new Set((data.incompleteTracks || []).map(t => t.net));
 
     for (const [netName, pinList] of [...nets.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
       if (pinList.length < 2) {
         singlePinNets.push(netName);
+        continue;
+      }
+      if (incompleteNets.has(netName)) {
+        indeterminateNets.push({net:netName, reason:'incomplete_track', pinCount:pinList.length});
         continue;
       }
       if (!hasRouting) {
@@ -1000,6 +1188,8 @@ const CopperEngine = (() => {
     segSegDist,
     pointInIsland,
     pointNearIsland,
+    segNearIsland,
+    regionsTouch,
     analyzeCopper,
     diffCopper
   };
