@@ -619,6 +619,8 @@ const CopperEngine = (() => {
                     hitConflict = true;
                     if (seg.kind !== 'spoke') hitShort = true;
                   } else if (seg.kind !== 'spoke' && d < seg.hw - SHORT_MARGIN) {
+                    // Preserve the pad evidence for edge-only intrusions as well.
+                    hitConflict = true;
                     hitShort = true;
                   }
                 }
@@ -684,6 +686,7 @@ const CopperEngine = (() => {
                   pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
                   addShort(layer, pad.net, via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
                 } else if (d < via._r - SHORT_MARGIN) {
+                  pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
                   addShort(layer, pad.net, via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
                 }
               }

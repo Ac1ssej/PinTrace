@@ -7,7 +7,18 @@ function isCopperLayer(layerId) {
   return layerId === 1 || layerId === 2 || (layerId >= 15 && layerId <= 46);
 }
 
-function buildPadShape(shape, c, compRad) {
+// Both the pad centre and polygon vertices use the footprint's drawing coordinates.
+function placeFootprintPoint(c, fp, px, py) {
+  const rad = c.angle * Math.PI / 180;
+  const dx = px - fp.originX;
+  const dy = (py - fp.originY) * (c.layerId === 2 ? -1 : 1);
+  return [
+    Number((c.x + dx * Math.cos(rad) - dy * Math.sin(rad)).toFixed(5)),
+    Number((c.y + dx * Math.sin(rad) + dy * Math.cos(rad)).toFixed(5))
+  ];
+}
+
+function buildPadShape(shape, c, fp) {
   const dp = shape.defaultPad;
   if (!dp || typeof dp !== 'object') return null;
   const padType = dp.padType || 'RECT';
@@ -20,14 +31,7 @@ function buildPadShape(shape, c, compRad) {
   if (padType === 'POLYGON' && Array.isArray(dp.path) && _copper) {
     const decoded = _copper.decodeSubpath(dp.path, 1);
     if (decoded && decoded.pts.length >= 3) {
-      const cs = Math.cos(compRad), sn = Math.sin(compRad);
-      const pts = decoded.pts.map(([px, py]) => {
-        const dy = c.layerId === 2 ? -py : py;
-        return [
-          Number((c.x + px * cs - dy * sn).toFixed(5)),
-          Number((c.y + px * sn + dy * cs).toFixed(5))
-        ];
-      });
+      const pts = decoded.pts.map(([px, py]) => placeFootprintPoint(c, fp, px, py));
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const [x, y] of pts) {
         if (x < x0) x0 = x;
@@ -90,14 +94,10 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
     const c = components.get(pad.id), a = attrs.get(pad.id);
     if (!a || ![1, 2].includes(c.layerId) || ![c.x, c.y, c.angle].every(Number.isFinite)) continue;
     const fp = library.get(a.Footprint || devices.get(a.Device));
-    const shape = fp?.get(pad.localId);
+    const shape = fp?.pads.get(pad.localId);
     if (!shape || String(shape.num) !== pad.number || ![shape.centerX, shape.centerY].every(Number.isFinite)) continue;
 
-    const rad = c.angle * Math.PI / 180;
-    const dx = shape.centerX;
-    const dy = c.layerId === 2 ? -shape.centerY : shape.centerY;
-    const x = Number((c.x + dx * Math.cos(rad) - dy * Math.sin(rad)).toFixed(5));
-    const y = Number((c.y + dx * Math.sin(rad) + dy * Math.cos(rad)).toFixed(5));
+    const [x, y] = placeFootprintPoint(c, fp, shape.centerX, shape.centerY);
     const layer = c.layerId, near = [];
 
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
@@ -106,7 +106,7 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
       }
     }
 
-    const padShape = buildPadShape(shape, c, rad);
+    const padShape = buildPadShape(shape, c, fp);
     const isThroughHole = Boolean(padShape?.isThroughHole);
     const padLayers = isThroughHole ? copperLayers : [layer];
     const point = {
@@ -185,7 +185,7 @@ function parseBoard(text, label) {
     if (!head || typeof head.type !== 'string') fail('工程记录缺少类型');
     const { type, id } = head;
 
-    const geometry = (doc === 'FOOTPRINT' && type === 'PAD') || (doc === 'DEVICE' && type === 'META') ||
+    const geometry = (doc === 'FOOTPRINT' && (type === 'PAD' || type === 'CANVAS')) || (doc === 'DEVICE' && type === 'META') ||
       (inBoard && ['LINE', 'ARC', 'POLY', 'VIA', 'FILL', 'POUR', 'POURED', 'LAYER'].includes(type));
     if (type !== 'DOCHEAD' && !geometry && (!inBoard || !relevant.has(type))) continue;
 
@@ -215,7 +215,10 @@ function parseBoard(text, label) {
         else if (type === 'POUR') pourMap.delete(id);
         else if (type === 'POURED') pouredMap.delete(id);
       } else if (doc === 'FOOTPRINT' && type === 'PAD' && id) {
-        library.get(uuid)?.delete(id);
+        library.get(uuid)?.pads.delete(id);
+      } else if (doc === 'FOOTPRINT' && type === 'CANVAS' && library.has(uuid)) {
+        const fp = library.get(uuid);
+        fp.originX = fp.originY = 0;
       }
       continue;
     }
@@ -228,10 +231,14 @@ function parseBoard(text, label) {
       doc = body.docType;
       uuid = body.uuid;
       inBoard = doc === 'PCB';
-      if (doc === 'FOOTPRINT' && uuid && !library.has(uuid)) library.set(uuid, new Map());
       if (inBoard && ++boards > 1) fail('一次只支持一个 PCB 文档');
+      if (doc === 'FOOTPRINT' && uuid && !library.has(uuid)) library.set(uuid, {pads:new Map(), originX:0, originY:0});
+    } else if (doc === 'FOOTPRINT' && type === 'CANVAS' && library.has(uuid)) {
+      const {originX = 0, originY = 0} = body;
+      if (![originX, originY].every(Number.isFinite)) fail('封装画布原点坐标无效');
+      Object.assign(library.get(uuid), {originX, originY});
     } else if (doc === 'FOOTPRINT' && type === 'PAD') {
-      library.get(uuid)?.set(id, body);
+      library.get(uuid)?.pads.set(id, body);
     } else if (doc === 'DEVICE' && type === 'META' && uuid) {
       devices.set(uuid, body.attributes?.Footprint);
     } else if (inBoard) {

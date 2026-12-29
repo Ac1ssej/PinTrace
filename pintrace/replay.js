@@ -50,13 +50,18 @@ assert.deepEqual(s.evidence[1].conflicts.map(p => [p.pin, p.x, p.y]), [
 assert.equal(s.evidence[1].matchedCentres, 140);
 console.log('Injected RA6E2 swap detected: USB1-5 + USB1-6');
 
-// The baseline has a suspected overlap. Expose it separately before isolating the logical swap.
-const strict = verifyContract(freezeContract(raParsed, {targets:'USB1',requireCopper:true}), raParsed);
-assert.deepEqual(strict.violations.map(v=>[v.code,v.nets,v.lines]), [
-  ['FOREIGN_COPPER_SHORT',['GND','P213'],[5887,4523]]
-]);
-console.log('RA6E2 baseline: suspected overlap C10-1 / P213 (lines 5887, 4523), strict verification FAIL');
-const contract = freezeContract(raParsed, { targets: 'USB1', requireCopper: true, requireZeroShorts: false });
+// Non-zero footprint origin: an ignored 16.7323 mil offset used to put C10-1 on P213.
+const layout = raParsed.layout;
+const [c10] = layout.byPin.get('C10-1');
+const trace = layout.tracks.find(t => t.line === 4523);
+assert.deepEqual([c10.x,c10.y,trace.net,trace.width],[5435.3245,-2619.3123,'P213',8]);
+const clearance = require('./copper').segDistToPad(trace.x,trace.y,trace.ex,trace.ey,c10) - trace.width/2;
+assert.ok(Math.abs(clearance - 13.5413) < 1e-5);
+assert.ok(layout.byPin.get('C10-2')[0].copperNear.some(t=>t.line===4523));
+assert.equal(layout.copper.shorts.length,0);
+assert.equal(layout.conflicts.length,0);
+console.log('RA6E2 baseline: C10-1 to P213 clearance', clearance.toFixed(4), 'mil, no short alerts');
+const contract = freezeContract(raParsed, { targets: 'USB1', requireCopper: true });
 assert.equal(verifyContract(contract, raParsed).verdict, 'PASS');
 const verSwap = verifyContract(contract, parse(swapped, 'RA6E2-swapped'));
 assert.equal(verSwap.verdict, 'FAIL');
@@ -99,7 +104,8 @@ assert.equal(x86.crdt.padNetTombstones, 16064);
 assert.equal(x86.layout.copper.layersUsed.length, 4);
 const summary = x86.layout.copper.summary;
 assert.equal(summary.connectedNets + summary.openNets + summary.indeterminateNets, 1054);
-assert.ok(summary.connectedNets >= 1030);
+assert.deepEqual([summary.connectedNets,summary.openNets,summary.copperConflicts,summary.foreignShorts],
+  [1051,3,0,10]);
 console.log('X86-PC findings for review:', summary);
 console.log('X86-PC (4L CRDT):', x86.stats.components, 'comps,', x86.crdt.tombstones, 'tombstones replayed,',
   x86.layout.copper.summary.connectedNets + '/' + x86.layout.copper.summary.multiPinNets, 'nets CONNECTED');

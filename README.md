@@ -70,7 +70,7 @@ node pintrace/experiment.js .local-check
 node pintrace/make-demo.js .local-check/PCB1.epcb2 RA6E2-review.html
 ```
 
-下载约 81 MB 的[公开板文件](https://github.com/easyeda/easyeda-viewer/tree/6afb7258e8e46bd636240e8113a48a883f9488f8/samples)并核对摘要。打开生成的 RA6E2-review.html，前两例分别交换 USB1-5、USB1-6 的网名和删除一段底层走线。原板本身有一处疑似异网接触，单板 inspect 预期退出 5，位置见验证报告。该单页包含第三方样例，仅作本地复现。实测数据和局限见[验证报告](pintrace/VALIDATION.md)。
+下载约 81 MB 的[公开板文件](https://github.com/easyeda/easyeda-viewer/tree/6afb7258e8e46bd636240e8113a48a883f9488f8/samples)并核对摘要。打开生成的 RA6E2-review.html，前两例分别交换 USB1-5、USB1-6 的网名和删除一段底层走线。PCB1 原板单独 inspect 预期退出 0，46 个多引脚网络均在模型中连通。验证报告记录了封装原点偏移导致的旧版误报及修复过程。该单页包含第三方样例，仅作本地复现。实测数据和局限见[验证报告](pintrace/VALIDATION.md)。
 
 ### 3. 用嘉立创专业版进行原理图与 PCB 交叉验证
 
