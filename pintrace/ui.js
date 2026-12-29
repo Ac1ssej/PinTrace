@@ -78,7 +78,7 @@ function render(rulesOnly=false){
         return [x.pin||x.net,x.code+' · '+(x.expected??'未连接')+' → '+(x.actual??'未连接')];
       };
       section('契约检查发现的变化',v.violations,explain,'priority');
-      section('缺少物理连通证据',v.indeterminate,x=>[x.pin||x.net||'实铜检查',
+      section('缺少物理连通证据',v.indeterminate.filter(x=>x.code!=='UNSUPPORTED_COPPER'),x=>[x.pin||x.net||'实铜检查',
         ({NO_WIDTH_EVIDENCE:'未找到可核对线宽的走线记录。',NO_BOARD_GEOMETRY:'网表不含板图，请提供已布线的 .epcb2 文件。',UNROUTED_BOARD:'未检测到布线记录。',
           NO_CONNECTED_TARGET:'目标没有可核对连通性的网络。',NC_PAD_UNLOCATED:'无法定位空网焊盘。',
           INCOMPLETE_TRACK:'走线数据不完整，行 '+x.line,NO_MULTIPIN_EVIDENCE:'没有多引脚连通证据。',COPPER_INDETERMINATE:'焊盘、走线或铺铜证据不完整。'})[x.code]],'priority');
@@ -94,6 +94,17 @@ function render(rulesOnly=false){
         return [x.net,[x.lost.length?'不再接入 '+x.lost.join('、'):'',x.unexpected.length?'意外接入 '+x.unexpected.join('、'):''].filter(Boolean).join('　/　')];
       },'priority');
       section('符合计划的新增连接',g.accepted,x=>[x.pin,'接入 '+x.net],'ok');
+    }
+    const unknownCopper=r.evidence[1]?.copper?.unsupported||[];
+    if(unknownCopper.length){
+      if(PinTrace.exitCode(r)===3){
+        byId('banner').className='line status unknown';
+        byId('summary').textContent='无法判定 · '+unknownCopper.length+' 处铜层信息待核查';
+      }
+      const reasons={unsupported_fill:'填充图案或轮廓未建模',non_plated_pad:'非镀孔不能证明层间导通',
+        unsupported_stroke:'铜层描边未建模',unpoured_pour:'缺少实际铺铜结果',unsupported_pour:'实际铺铜轮廓不完整'};
+      section('未覆盖的铜层信息',unknownCopper,x=>[x.pin||x.net||'无网名',
+        (reasons[x.reason]||x.reason)+' · '+x.type+' · 第 '+x.line+' 行'],'priority');
     }
     const conflicts=r.evidence[1]?.conflicts||[];
     const newOpens=r.copperDiff?.comparable ? r.copperDiff.newlyOpened : [];

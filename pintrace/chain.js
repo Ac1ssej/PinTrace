@@ -454,6 +454,10 @@ const ChainEngine = (() => {
       }
     }
     if (copper) {
+      // Unknown copper, including an unnamed grid, can affect global short checks.
+      if(checks.requireCopper || checks.requireZeroShorts!==false || checks.requireZeroConflicts!==false){
+        for(const item of copper.unsupported||[])indeterminate.push({code:'UNSUPPORTED_COPPER',...item});
+      }
       if (checks.requireZeroConflicts !== false && copper.conflicts.length) {
         for (const c of copper.conflicts) {
           violations.push({
@@ -486,7 +490,9 @@ const ChainEngine = (() => {
             if (openByNet.has(net)) {
               violations.push({ code: 'PHYSICAL_OPEN_CIRCUIT', ...openByNet.get(net) });
             } else if (indetByNet.has(net)) {
-              indeterminate.push({ code: 'COPPER_INDETERMINATE', ...indetByNet.get(net) });
+              const item=indetByNet.get(net);
+              if(!indeterminate.some(x=>x.net===net&&x.reason===item.reason))
+                indeterminate.push({ code: 'COPPER_INDETERMINATE', ...item });
             } else if (!connected.has(net)) {
               indeterminate.push({ code: 'NO_MULTIPIN_EVIDENCE', net });
             }

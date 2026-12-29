@@ -104,6 +104,15 @@ with TemporaryDirectory() as work:
         }
       }
     }
+    fields[0].value=widthDemo(false);
+    fields[1].value=fields[0].value+'\\n'+JSON.stringify({type:'FILL',id:'grid'})+'||'+
+      JSON.stringify({netName:'',fillStyle:'GRID',layerId:1,path:[[0,0,'L',1,1,2,0]]})+'|';
+    fields[1].dispatchEvent(new Event('input'));
+    byId('intentInput').value='保护 J1，要求物理铜连通';
+    byId('compileIntentBtn').click();
+    byId('applyIntent').click();
+    check(PinTrace.exitCode(last)===3&&byId('summary').textContent.includes('无法判定')&&
+      document.body.innerText.includes('填充图案或轮廓未建模'),'unsupported grid');
     document.body.dataset.smoke='passed';
     """.replace('__REVIEW_CASES__',(root/'examples/review.json').read_text(encoding='utf8')), encoding='utf8')
     url = (d/'smoke.html').as_uri()

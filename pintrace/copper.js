@@ -83,24 +83,27 @@ const CopperEngine = (() => {
       return { pts, bbox: [cx - r, cy - r, cx + r, cy + r], circle: [cx, cy, r] };
     }
     const pts = [];
-    let i = 0, mode = 'L';
+    let i = 0;
     while (i < sub.length) {
       const v = sub[i];
-      if (v === 'L') { mode = 'L'; i++; continue; }
+      if (v === 'L') {
+        if (!Number.isFinite(sub[i+1]) || !Number.isFinite(sub[i+2])) return null;
+        i++;
+        continue;
+      }
       if (v === 'ARC') {
         const ang = sub[i + 1], ex = sub[i + 2], ey = sub[i + 3];
-        if (pts.length && [ang, ex, ey].every(Number.isFinite)) {
-          const prev = pts[pts.length - 1];
-          for (const p of arcPoints(prev[0], prev[1], ex * scale, ey * scale, ang)) pts.push(p);
-        }
+        if (!pts.length || ![ang, ex, ey].every(Number.isFinite)) return null;
+        const prev = pts[pts.length - 1];
+        for (const p of arcPoints(prev[0], prev[1], ex * scale, ey * scale, ang)) pts.push(p);
         i += 4;
         continue;
       }
-      if (typeof v === 'number' && typeof sub[i + 1] === 'number') {
+      if (Number.isFinite(v) && Number.isFinite(sub[i + 1])) {
         pts.push([v * scale, sub[i + 1] * scale]);
         i += 2;
       } else {
-        i++;
+        return null;
       }
     }
     if (pts.length < 2) return null;
@@ -113,7 +116,9 @@ const CopperEngine = (() => {
     const out = [];
     for (const sub of list) {
       const d = decodeSubpath(sub, scale);
-      if (d) out.push(d);
+      // Dropping an unreadable hole would turn empty space into copper.
+      if (!d) return [];
+      out.push(d);
     }
     return out;
   }
@@ -834,7 +839,7 @@ const CopperEngine = (() => {
     // Index pads (using their actual copper layers; through-hole pads span all active copper layers)
     for (let i = 0; i < P; i++) {
       const pad = points[i];
-      const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+      const layers = pad.layers ?? [pad.layer];
       const padMargin = pad.shape ? Math.max(pad.shape.boundR || 0, 2) + 2 : 2;
       pad._bbox = [pad.x - padMargin, pad.y - padMargin, pad.x + padMargin, pad.y + padMargin];
       pad.copperNear = [];
@@ -932,7 +937,7 @@ const CopperEngine = (() => {
     // 2. Pad <-> Segment (same-net union + pad-copper conflict + foreign-net short)
     for (let i = 0; i < P; i++) {
       const pad = points[i];
-      const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+      const layers = pad.layers ?? [pad.layer];
       const seenSeg = new Set();
       for (const layer of layers) {
         const x0 = Math.floor(pad._bbox[0] / CELL), x1 = Math.floor(pad._bbox[2] / CELL);
@@ -1081,7 +1086,7 @@ const CopperEngine = (() => {
       for (let i = 0; i < P; i++) {
         const pad = points[i];
         if (!pad.shape) continue;
-        const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+        const layers = pad.layers ?? [pad.layer];
         for (const layer of layers) {
           for (const ri of candidateRegions(layer, pad._bbox)) {
             const reg = regions[ri];
@@ -1462,7 +1467,7 @@ const CopperEngine = (() => {
           const padCands = isLarge ? null : queryGrid(padGrid, r1.layer, qBox);
           const checkPad = pi => {
             const pad = points[pi];
-            const pLayers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+            const pLayers = pad.layers ?? [pad.layer];
             if (!pLayers.includes(r1.layer) || !bboxesOverlap(pad._bbox, r1.bbox, CONTACT_TOL)) return;
             const hit = pad.shape ? padNearIsland(pad, r1, 0) : pointInIsland(pad.x, pad.y, r1);
             if (!hit) return;
@@ -1577,11 +1582,16 @@ const CopperEngine = (() => {
     const openNets = [];
     const indeterminateNets = [];
     const singlePinNets = [];
+    const uncertainPads=new Map((data.unsupported||[]).filter(x=>x.reason==='non_plated_pad'&&x.net).map(x=>[x.net,x]));
     const incompleteNets = new Set((data.incompleteTracks || []).map(t => t.net));
 
     for (const [netName, pinList] of [...nets.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
       if (pinList.length < 2) {
         singlePinNets.push(netName);
+        continue;
+      }
+      if(uncertainPads.has(netName)){
+        indeterminateNets.push({...uncertainPads.get(netName),pinCount:pinList.length});
         continue;
       }
       if (incompleteNets.has(netName)) {
@@ -1637,7 +1647,7 @@ const CopperEngine = (() => {
           const hit = island.some(item => {
             const pIdx = padsByPin.get(item.pin)[0];
             const pad = points[pIdx];
-            const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+            const layers = pad.layers ?? [pad.layer];
             return unpoured.some(pr => layers.includes(pr.layer) && pointInIsland(pad.x, pad.y, pr));
           });
           if (hit) coveredIslands++;
@@ -1706,6 +1716,7 @@ const CopperEngine = (() => {
       netMembers: nets,
       opens: openNets,
       indeterminate: indeterminateNets,
+      unsupported: data.unsupported || [],
       conflicts: copperConflicts,
       shorts
     };

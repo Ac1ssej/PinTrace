@@ -160,7 +160,7 @@ const PinTrace = (() => {
           counts: cop.counts,
           summary: cop.summary,
           opens: cop.opens,
-          indeterminate: cop.indeterminate,
+          indeterminate: cop.indeterminate, unsupported: cop.unsupported,
           shorts: cop.shorts
         } : null,
         crdt: crdt || null
@@ -190,19 +190,20 @@ const PinTrace = (() => {
     if(report.evidence[1]?.conflicts.length)return 5;
     if(report.copperDiff?.comparable && (report.copperDiff.newShorts.length || report.copperDiff.newlyOpened.length))return 5;
     if(report.verification)return chains.verificationExitCode(report.verification);
+    if(report.evidence[1]?.copper?.unsupported?.length && report.guard?.passed!==false)return 3;
     return report.guard?(report.guard.passed?0:4):{same:0,changed:1,renamed:3}[report.status];
   }
   function inspectFile(parsed,file,limit=Infinity){
     const cop=parsed.layout?.copper;
     const exitCode=!cop ? 0 : (cop.conflicts.length||cop.shorts.length||cop.opens.length) ? 5 :
-      (!cop.hasRouting||cop.indeterminate.length) ? 3 : 0;
+      (!cop.hasRouting||cop.indeterminate.length||cop.unsupported?.length) ? 3 : 0;
     return {
       file,exitCode,stats:parsed.stats,crdt:parsed.crdt||null,nets:parsed.nets.size,
       connectedPins:parsed.pins.size,unconnectedPins:parsed.unconnected.size,
       copper:cop ? {
         hasRouting:cop.hasRouting,layersUsed:cop.layersUsed,layerNames:parsed.layout.layerNames||{},
         counts:cop.counts,summary:cop.summary,opens:cop.opens.slice(0,limit),
-        indeterminate:cop.indeterminate.slice(0,limit),conflicts:cop.conflicts.slice(0,limit),
+        unsupported:cop.unsupported?.slice(0,limit),indeterminate:cop.indeterminate.slice(0,limit),conflicts:cop.conflicts.slice(0,limit),
         shorts:cop.shorts.slice(0,limit)
       } : null
     };

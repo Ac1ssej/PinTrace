@@ -108,9 +108,19 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
 
     const padShape = buildPadShape(shape, c, fp);
     const isThroughHole = Boolean(padShape?.isThroughHole);
-    const padLayers = isThroughHole ? copperLayers : [layer];
+    const nonPlated=shape.layerId===12 && shape.plated===false;
+    // A mechanical hole is not a copper barrel. Do not union independent lands.
+    const padLayers = nonPlated ? [] : isThroughHole ? copperLayers : [layer];
+    if(nonPlated){
+      near.length=0;
+      const dp=shape.defaultPad,h=shape.hole;
+      const bare=dp?.padType==='ELLIPSE' && h?.holeType==='ROUND' &&
+        dp.width===h.width && dp.height===h.height && !shape.padOffsetX && !shape.padOffsetY;
+      if(pad.net || !bare) extras.unsupported.push({reason:'non_plated_pad',type:'PAD',
+        net:pad.net,pin:pad.pin,line:shape.definitionLine,padNetLine:pad.line,layer:shape.layerId});
+    }
     const point = {
-      pin: pad.pin, ref: a.Designator, x, y, layer, layers: padLayers,
+      pin: pad.pin, ref: a.Designator, x, y, layer, layers: padLayers, ...(nonPlated?{plated:false}:{}),
       isThroughHole, shape: padShape, line: pad.line, net: pad.net, near
     };
     points.push(point);
@@ -123,7 +133,7 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
   if (_copper) {
     copper = _copper.analyzeCopper({
       points, tracks, vias, fills, pours, pouredIslands, pouredSpokes,
-      copperLayers, nets, padRecords: pads.length, incompleteTracks: extras.incompleteTracks
+      copperLayers, nets, padRecords: pads.length, incompleteTracks: extras.incompleteTracks, unsupported: extras.unsupported
     });
   }
 
@@ -146,6 +156,31 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
   };
 }
 
+// POLY is a stroke, not a filled or implicitly closed contour.
+function strokePoints(path) {
+  if (!Array.isArray(path)) return null;
+  if (path[0] === 'CIRCLE' && path.length === 4) {
+    const [,cx,cy,r]=path;
+    if (![cx,cy,r].every(Number.isFinite) || r<=0) return null;
+    // Bound chord sagitta below 0.01 mil. Reject unbounded expansions.
+    const count=Math.max(24,Math.ceil(Math.PI/Math.acos(1-Math.min(1,0.01/r))));
+    if (count>4096) return null;
+    const pts=Array.from({length:count},(_,i)=>{
+      const a=i*2*Math.PI/count;
+      return [cx+r*Math.cos(a),cy+r*Math.sin(a)];
+    });
+    return [...pts,pts[0]];
+  }
+  if (!Number.isFinite(path[0]) || !Number.isFinite(path[1]) || path[2]!=='L') return null;
+  const pts=[[path[0],path[1]]];
+  for(let i=2;i<path.length;){
+    if(path[i]==='L')i++;
+    if(!Number.isFinite(path[i])||!Number.isFinite(path[i+1]))return null;
+    pts.push([path[i++],path[i++]]);
+  }
+  return pts;
+}
+
 function parseBoard(text, label) {
   let line = 0, inBoard = false, boards = 0;
   let doc = '', uuid = '', outline = null;
@@ -155,6 +190,7 @@ function parseBoard(text, label) {
   const attrMap = new Map();       // id -> { body, line }
   const padNetMap = new Map();     // canonical key -> { id, key, body, line, ticket }
   const padNetRawToCanon = new Map(); // raw head.id -> canonical key
+  const polyMap = new Map();
   const lineMap = new Map();       // id -> { body, line, type }
   const viaMap = new Map();        // id -> { body, line }
   const fillMap = new Map();       // id -> { body, line }
@@ -210,6 +246,7 @@ function parseBoard(text, label) {
           }
         }
         else if (type === 'LINE' || type === 'ARC') lineMap.delete(type + ':' + id);
+        else if (type === 'POLY') polyMap.delete(id);
         else if (type === 'VIA') viaMap.delete(id);
         else if (type === 'FILL') fillMap.delete(id);
         else if (type === 'POUR') pourMap.delete(id);
@@ -238,10 +275,17 @@ function parseBoard(text, label) {
       if (![originX, originY].every(Number.isFinite)) fail('封装画布原点坐标无效');
       Object.assign(library.get(uuid), {originX, originY});
     } else if (doc === 'FOOTPRINT' && type === 'PAD') {
-      library.get(uuid)?.pads.set(id, body);
+      library.get(uuid)?.pads.set(id, {...body,definitionLine:line});
     } else if (doc === 'DEVICE' && type === 'META' && uuid) {
       devices.set(uuid, body.attributes?.Footprint);
     } else if (inBoard) {
+      // A later edit can move an existing object off copper without a tombstone.
+      if(id && !isCopperLayer(body.layerId)){
+        if(type==='FILL')fillMap.delete(id);
+        if(type==='POLY')polyMap.delete(id);
+        if(type==='POUR')pourMap.delete(id);
+        if(type==='LINE'||type==='ARC')lineMap.delete(type+':'+id);
+      }
       if (type === 'LAYER') {
         let lid = body.layerId;
         if (lid === undefined && typeof id === 'string' && id.startsWith('[')) {
@@ -261,6 +305,8 @@ function parseBoard(text, label) {
         pourMap.set(id || ('_anon_' + line), { body, line });
       } else if (type === 'POURED') {
         pouredMap.set(id || ('_anon_' + line), { body, line });
+      } else if (type === 'POLY' && isCopperLayer(body.layerId)) {
+        polyMap.set(id || ('_anon_'+line), {body,line});
       } else if (type === 'POLY' && body.layerId === 11 && body.path?.[0] === 'R' &&
                  body.path[5] === 0 && body.path.slice(1, 5).every(Number.isFinite)) {
         outline = body.path.slice(1, 5);
@@ -367,7 +413,23 @@ function parseBoard(text, label) {
     }
   }
 
-  const tracks = [], incompleteTracks = [];
+  const tracks = [], incompleteTracks = [], unsupported=[];
+  function unknown(reason,type,body,line){
+    unsupported.push({reason,type,net:body.netName||'',layer:body.layerId,line});
+  }
+  for(const {body,line} of polyMap.values()){
+    const {width,layerId:layer,netName:net}=body;
+    const pts=strokePoints(body.path);
+    if(!pts||!Number.isFinite(width)||width<=0||(body.polyType&&body.polyType!=='NORMAL')){
+      unknown('unsupported_stroke','POLY',body,line);
+      continue;
+    }
+    usedCopperLayers.add(layer);
+    for(let i=1;i<pts.length;i++){
+      const [x,y]=pts[i-1],[ex,ey]=pts[i];
+      tracks.push({x,y,ex,ey,width,layer,net:net||'',line,angle:0,kind:'poly'});
+    }
+  }
   for (const { body, line: lno, type } of lineMap.values()) {
     const { startX: x, startY: y, endX: ex, endY: ey, layerId: layer, netName: net, width, angle } = body;
     if ([x, y, ex, ey, width].every(Number.isFinite) && width > 0) {
@@ -410,9 +472,12 @@ function parseBoard(text, label) {
   const fills = [];
   if (_copper) {
     for (const { body, line: lno } of fillMap.values()) {
-      if (body.fillStyle && body.fillStyle !== 'SOLID') continue;
+      if (body.fillStyle && body.fillStyle !== 'SOLID') {
+        unknown('unsupported_fill','FILL',body,lno);
+        continue;
+      }
       const subpaths = _copper.decodePathList(body.path, 1);
-      if (!subpaths.length) continue;
+      if (!subpaths.length) { unknown('unsupported_fill','FILL',body,lno); continue; }
       usedCopperLayers.add(body.layerId);
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const sp of subpaths) {
@@ -442,7 +507,7 @@ function parseBoard(text, label) {
   if (_copper) {
     for (const [pid, { body, line: lno }] of pourMap) {
       const subpaths = _copper.decodePathList(body.path, 1);
-      if (!subpaths.length) continue;
+      if (!subpaths.length) { unknown('unsupported_pour','POUR',body,lno); continue; }
       usedCopperLayers.add(body.layerId);
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const sp of subpaths) {
@@ -453,6 +518,7 @@ function parseBoard(text, label) {
       }
       const pouredEntry = pouredByPourId.get(pid);
       const hasPoured = Boolean(pouredEntry && Array.isArray(pouredEntry.body.pourFill) && pouredEntry.body.pourFill.length);
+      if(body.netName && !hasPoured) unknown('unpoured_pour','POUR',body,lno);
       pours.push({
         id: pid, name: body.name || pid, layer: body.layerId, net: body.netName || '',
         subpaths, bbox: [x0, y0, x1, y1], hasPoured, line: lno
@@ -460,9 +526,9 @@ function parseBoard(text, label) {
       if (hasPoured) {
         const pourNet = body.netName || '';
         for (const pf of pouredEntry.body.pourFill) {
-          const decoded = _copper.decodePathList(pf.path, 10);
-          if (!decoded.length) continue;
-          if (pf.fill) {
+          const decoded = _copper.decodePathList(pf?.path, 10);
+          if (!decoded.length) { unknown('unsupported_pour','POURED',body,pouredEntry.line); continue; }
+          if (pf.fill===true) {
             let ix0 = Infinity, iy0 = Infinity, ix1 = -Infinity, iy1 = -Infinity;
             for (const sp of decoded) {
               if (sp.bbox[0] < ix0) ix0 = sp.bbox[0];
@@ -485,7 +551,7 @@ function parseBoard(text, label) {
                 });
               }
             }
-          }
+          } else unknown('unsupported_pour','POURED',body,pouredEntry.line);
         }
       }
     }
@@ -494,7 +560,7 @@ function parseBoard(text, label) {
   const finalCopperLayers = [...usedCopperLayers].sort((a, b) => a - b);
   const layout = locatePads(pads, components, attrs, devices, library, tracks, outline, {
     vias, fills, pours, pouredIslands, pouredSpokes,
-    copperLayers: finalCopperLayers, layerNames, nets, incompleteTracks
+    copperLayers: finalCopperLayers, layerNames, nets, incompleteTracks, unsupported
   });
 
   // Component metadata map by Designator (useful for signal-chain passive detection)
