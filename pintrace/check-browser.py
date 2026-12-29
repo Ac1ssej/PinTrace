@@ -54,6 +54,14 @@ with TemporaryDirectory() as work:
     document.querySelector('[data-case=width]').click();
     check(last.status==='same'&&PinTrace.exitCode(last)===4&&byId('report').innerText.includes('实测 6 mil'),'width');
     document.querySelector('.focus-trace').click();
+    document.querySelector('[data-case=bridge]').click();
+    check(last.status==='same' && PinTrace.exitCode(last)===5 && last.copperDiff.newShorts[0].floating,'bridge');
+    document.querySelector('.versions button').click();
+    document.querySelector('.focus-bridge').click();
+    check(byId('report').innerText.includes('桥接记录行'),'bridge evidence');
+    document.querySelector('[data-case=renamegap]').click();
+    check(last.status==='renamed' && PinTrace.exitCode(last)===5 && last.verification.verdict==='FAIL','rename gap');
+    check(last.copperDiff.newlyOpened[0].net==='DBG_TX','rename evidence');
     document.querySelector('[data-case=planned]').click();
     const original=review;
     byId('allow').value='';

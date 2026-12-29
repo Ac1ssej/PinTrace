@@ -11,7 +11,15 @@ const fixtures = require('./examples/review.json');
 function cli(...args) {
   return spawnSync(process.execPath,[path.join(__dirname,'cli.js'),...args], {encoding:'utf8',windowsHide:true});
 }
-for (const f of fixtures) test('CLI & MCP check both edits against one frozen rule: '+f.name, t=>{
+const loop=fixtures.find(c=>c.name==='return-pin');
+const {bridgeDemo,widthDemo}=require('./lab');
+const base=widthDemo(false);
+const renamed=base.replaceAll('"TX"','"DBG_TX"');
+const cases=[...fixtures,...['TX','J1'].map(target=>({...loop,name:'return-'+target,intent:loop.intent.replace('J1-1',target)})),
+  {name:'renamed-open',intent:'保护 J1-3，允许将 TX 改名为 DBG_TX',before:base,control:renamed,
+    after:renamed.split('\n').filter(l=>!l.includes('"id":"L13"')).join('\n'),reason:'PHYSICAL_OPEN_CIRCUIT',code:5},
+  {name:'floating',intent:'保护 J1-3，要求物理铜连通',before:base,control:base,after:bridgeDemo(),reason:'FOREIGN_COPPER_SHORT',code:5}];
+for (const f of cases) test('CLI & MCP check both edits against one frozen rule: '+f.name, t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'pt-review-'));
   const file=key=>path.join(root,key+'.net');
   const contractPath=path.join(root,'rule.json');
@@ -28,7 +36,7 @@ for (const f of fixtures) test('CLI & MCP check both edits against one frozen ru
     {method:'notifications/initialized'}
   ];
   const call=(name,args)=>requests.push({id:requests.length,method:'tools/call',params:{name,arguments:args}});
-  for(const [key,expected] of [['after',4],['control',0]]) {
+  for(const [key,expected] of [['after',f.code||4],['control',0]]) {
     const diff=cli('diff',file('before'),file(key),'--intent',f.intent);
     const verified=cli('verify',contractPath,file(key));
     assert.equal(diff.status,expected,diff.stderr);
@@ -50,9 +58,27 @@ for (const f of fixtures) test('CLI & MCP check both edits against one frozen ru
     assert.equal(r.result.isError,false);
     return JSON.parse(r.result.content[0].text);
   });
-  for(const [i,expected] of [[0,4],[2,0]]) {
+  for(const [i,expected] of [[0,f.code||4],[2,0]]) {
     assert.equal(results[i].exitCode,expected);
     assert.deepEqual(results[i].report.verification,results[i+1]);
+  }
+});
+test('permission to add a TX testpoint also applies when seen from the return path',()=>{
+  const f=fixtures.find(c=>c.name==='return-pin');
+  for(const target of ['J1','J1-1','TX']) {
+    const intent=f.intent.replace('J1-1',target);
+    const control=compare(f.before,f.control,{intent});
+    assert.equal(exitCode(control),0);
+    assert.deepEqual(control.verification.accepted.map(a=>a.pin),['TP2-1']);
+    const r=compare(f.before,f.after,{intent});
+    assert.equal(exitCode(r),4);
+    const swap=r.verification.violations.find(v=>v.pin==='J1-1' && v.code==='SIGNAL_CHAIN_RETARGETED');
+    assert.equal(swap.broken[0].to,'J1-2');
+    assert.equal(swap.retargeted[0].pin,'J1-3');
+    const extra=f.control.replace('R1-2\nJ1-2','R1-2\nR2-1')+'\n(\nEXTRA\nR2-2\nJ1-2\n)';
+    assert.equal(exitCode(compare(f.before,extra,{intent})),4);
+    const wrong=f.before.replace('TP1-1','TP1-1\nTP2-1');
+    assert.equal(exitCode(compare(f.before,wrong,{intent})),4);
   }
 });
 test('literal signs, target collisions and a named net missing from the base',()=>{

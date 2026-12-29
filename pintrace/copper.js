@@ -879,20 +879,22 @@ const CopperEngine = (() => {
 
     const shorts = [];
     const seenShorts = new Set();
-    const addShort = (layer, netA, netB, kindA, kindB, lineA, lineB, x, y) => {
+    const addShort = (layer, netA, netB, kindA, kindB, lineA, lineB, x, y, extra = null) => {
       if (shorts.length >= 200) return;
       const pair = netA < netB ? netA + '|' + netB : netB + '|' + netA;
       const key = layer + '|' + pair + '|' + Math.round(x / 5) + '|' + Math.round(y / 5);
       if (seenShorts.has(key)) return;
       seenShorts.add(key);
-      shorts.push({
+      const item = {
         layer,
         nets: netA < netB ? [netA, netB] : [netB, netA],
         kinds: [kindA, kindB],
         lines: [lineA, lineB],
         x: Number(x.toFixed(4)),
         y: Number(y.toFixed(4))
-      });
+      };
+      if (extra) Object.assign(item, extra);
+      shorts.push(item);
     };
 
     const bboxesOverlap = (a, b, pad = 0) =>
@@ -1241,6 +1243,316 @@ const CopperEngine = (() => {
       }
     }
 
+    // 6. Unnamed (floating) copper primitives: build physical floating islands without sharing empty net names,
+    //    then report any floating island (single primitive or multi-hop bridge) that bridges >= 2 distinct named nets
+    //    (or bridges a named net to an unconnected NC pad).
+    const floatSegIdx = new Map();
+    const floatViaIdx = new Map();
+    const floatRegIdx = new Map();
+    const floatNodes = []; // { type: 'seg'|'via'|'reg', idx, kind, line, layers }
+    for (let i = 0; i < S; i++) {
+      if (!segs[i].net && segs[i].kind !== 'spoke') {
+        floatSegIdx.set(i, floatNodes.length);
+        floatNodes.push({ type: 'seg', idx: i, kind: segs[i].kind, line: segs[i].line, layers: [segs[i].layer] });
+      }
+    }
+    for (let i = 0; i < V; i++) {
+      if (!vias[i].net) {
+        const layers = vias[i].layers && vias[i].layers.length ? vias[i].layers : activeLayers;
+        floatViaIdx.set(i, floatNodes.length);
+        floatNodes.push({ type: 'via', idx: i, kind: 'via', line: vias[i].line, layers });
+      }
+    }
+    for (let i = 0; i < R; i++) {
+      if (!regions[i].net) {
+        floatRegIdx.set(i, floatNodes.length);
+        floatNodes.push({ type: 'reg', idx: i, kind: regions[i].kind, line: regions[i].line, layers: [regions[i].layer] });
+      }
+    }
+
+    if (floatNodes.length > 0) {
+      const F = floatNodes.length;
+      const fDsu = makeDSU(F);
+      const floatNamedHits = Array.from({ length: F }, () => []);
+      const floatNcPadHits = Array.from({ length: F }, () => []);
+
+      const queryGrid = (grid, layer, bbox) => {
+        const out = new Set();
+        const x0 = Math.floor(bbox[0] / CELL), x1 = Math.floor(bbox[2] / CELL);
+        const y0 = Math.floor(bbox[1] / CELL), y1 = Math.floor(bbox[3] / CELL);
+        for (let cx = x0; cx <= x1; cx++) {
+          for (let cy = y0; cy <= y1; cy++) {
+            const arr = grid.get(gridKey(layer, cx, cy));
+            if (arr) for (let m = 0; m < arr.length; m++) out.add(arr[m]);
+          }
+        }
+        return out;
+      };
+
+      const recordNamedHit = (fi, hit) => {
+        floatNamedHits[fi].push(hit);
+      };
+
+      const segRegPoint = (seg, reg) => {
+        const mx = (seg.x1 + seg.x2) / 2, my = (seg.y1 + seg.y2) / 2;
+        return [
+          pointInIsland(seg.x1, seg.y1, reg) ? seg.x1 : (pointInIsland(seg.x2, seg.y2, reg) ? seg.x2 : Math.max(reg.bbox[0], Math.min(reg.bbox[2], mx))),
+          pointInIsland(seg.x1, seg.y1, reg) ? seg.y1 : (pointInIsland(seg.x2, seg.y2, reg) ? seg.y2 : Math.max(reg.bbox[1], Math.min(reg.bbox[3], my)))
+        ];
+      };
+
+      for (let fi = 0; fi < F; fi++) {
+        const fn = floatNodes[fi];
+        if (fn.type === 'seg') {
+          const s1 = segs[fn.idx];
+          const qBox = [s1.bbox[0] - CONTACT_TOL, s1.bbox[1] - CONTACT_TOL, s1.bbox[2] + CONTACT_TOL, s1.bbox[3] + CONTACT_TOL];
+          for (const si of queryGrid(segGrid, s1.layer, qBox)) {
+            if (si === fn.idx) continue;
+            const s2 = segs[si];
+            if (s2.kind === 'spoke' || !bboxesOverlap(s1.bbox, s2.bbox, CONTACT_TOL)) continue;
+            const d = segSegDist(s1.x1, s1.y1, s1.x2, s1.y2, s2.x1, s2.y1, s2.x2, s2.y2);
+            if (!s2.net) {
+              const fj = floatSegIdx.get(si);
+              if (fj !== undefined && fj > fi && d <= s1.hw + s2.hw + CONTACT_TOL) fDsu.unite(fi, fj);
+            } else {
+              const thresh = s1.hw + s2.hw > SHORT_MARGIN ? s1.hw + s2.hw - SHORT_MARGIN : EPS;
+              if (d < thresh || (thresh === EPS && d <= EPS)) {
+                recordNamedHit(fi, {
+                  net: s2.net, kind: s2.kind, line: s2.line, layer: s1.layer,
+                  x: (s1.x1 + s1.x2 + s2.x1 + s2.x2) / 4, y: (s1.y1 + s1.y2 + s2.y1 + s2.y2) / 4
+                });
+              }
+            }
+          }
+          for (const vi of queryGrid(viaGrid, s1.layer, qBox)) {
+            const via = vias[vi];
+            if (!bboxesOverlap(s1.bbox, via._bbox, CONTACT_TOL)) continue;
+            const d = pointToSegDist(via.x, via.y, s1.x1, s1.y1, s1.x2, s1.y2);
+            if (!via.net) {
+              const fj = floatViaIdx.get(vi);
+              if (fj !== undefined && d <= via._r + s1.hw + CONTACT_TOL) fDsu.unite(fi, fj);
+            } else if (d < via._r + s1.hw - SHORT_MARGIN) {
+              recordNamedHit(fi, { net: via.net, kind: 'via', line: via.line, layer: s1.layer, x: via.x, y: via.y });
+            }
+          }
+          for (const pi of queryGrid(padGrid, s1.layer, qBox)) {
+            const pad = points[pi];
+            if (!bboxesOverlap(s1.bbox, pad._bbox, CONTACT_TOL)) continue;
+            const hit = !pad.shape
+              ? Math.min(Math.hypot(s1.x1 - pad.x, s1.y1 - pad.y), Math.hypot(s1.x2 - pad.x, s1.y2 - pad.y)) <= 0.02
+              : (() => { const d = segDistToPad(s1.x1, s1.y1, s1.x2, s1.y2, pad); return d <= 0.02 || d < s1.hw - SHORT_MARGIN; })();
+            if (!hit) continue;
+            if (pad.net) {
+              recordNamedHit(fi, { net: pad.net, kind: 'pad:' + pad.pin, line: pad.line, layer: s1.layer, x: pad.x, y: pad.y });
+            } else {
+              floatNcPadHits[fi].push({ pad, layer: s1.layer });
+            }
+          }
+          if (R > 0) {
+            const shortTol = Math.max(0, s1.hw - SHORT_MARGIN);
+            for (const ri of candidateRegions(s1.layer, qBox)) {
+              const reg = regions[ri];
+              if (!bboxesOverlap(s1.bbox, reg.bbox, CONTACT_TOL)) continue;
+              if (!reg.net) {
+                const fj = floatRegIdx.get(ri);
+                if (fj !== undefined && segNearIsland(s1.x1, s1.y1, s1.x2, s1.y2, reg, s1.hw + CONTACT_TOL)) fDsu.unite(fi, fj);
+              } else if (segNearIsland(s1.x1, s1.y1, s1.x2, s1.y2, reg, shortTol)) {
+                const [sx, sy] = segRegPoint(s1, reg);
+                recordNamedHit(fi, { net: reg.net, kind: reg.kind, line: reg.line, layer: s1.layer, x: sx, y: sy });
+              }
+            }
+          }
+        } else if (fn.type === 'via') {
+          const v1 = vias[fn.idx];
+          const seenS = new Set(), seenV = new Set(), seenP = new Set(), seenR = new Set();
+          for (const layer of fn.layers) {
+            for (const si of queryGrid(segGrid, layer, v1._bbox)) {
+              const keyS = layer + ':' + si;
+              if (seenS.has(keyS)) continue;
+              seenS.add(keyS);
+              const seg = segs[si];
+              if (seg.kind === 'spoke' || !bboxesOverlap(v1._bbox, seg.bbox, CONTACT_TOL)) continue;
+              const d = pointToSegDist(v1.x, v1.y, seg.x1, seg.y1, seg.x2, seg.y2);
+              if (!seg.net) {
+                const fj = floatSegIdx.get(si);
+                if (fj !== undefined && d <= v1._r + seg.hw + CONTACT_TOL) fDsu.unite(fi, fj);
+              } else if (d < v1._r + seg.hw - SHORT_MARGIN) {
+                recordNamedHit(fi, { net: seg.net, kind: seg.kind, line: seg.line, layer, x: v1.x, y: v1.y });
+              }
+            }
+            for (const vj of queryGrid(viaGrid, layer, v1._bbox)) {
+              if (vj === fn.idx || seenV.has(vj)) continue;
+              seenV.add(vj);
+              const v2 = vias[vj];
+              const d = Math.hypot(v1.x - v2.x, v1.y - v2.y);
+              if (!v2.net) {
+                const fj = floatViaIdx.get(vj);
+                if (fj !== undefined && fj > fi && d <= v1._r + v2._r + CONTACT_TOL) fDsu.unite(fi, fj);
+              } else if (d < v1._r + v2._r - SHORT_MARGIN) {
+                recordNamedHit(fi, { net: v2.net, kind: 'via', line: v2.line, layer, x: (v1.x + v2.x) / 2, y: (v1.y + v2.y) / 2 });
+              }
+            }
+            for (const pi of queryGrid(padGrid, layer, v1._bbox)) {
+              const keyP = layer + ':' + pi;
+              if (seenP.has(keyP)) continue;
+              seenP.add(keyP);
+              const pad = points[pi];
+              if (!bboxesOverlap(v1._bbox, pad._bbox, CONTACT_TOL)) continue;
+              const d = pad.shape ? pointDistToPad(v1.x, v1.y, pad) : Math.hypot(v1.x - pad.x, v1.y - pad.y);
+              if (d <= 0.02 || d < v1._r - SHORT_MARGIN) {
+                if (pad.net) {
+                  recordNamedHit(fi, { net: pad.net, kind: 'pad:' + pad.pin, line: pad.line, layer, x: v1.x, y: v1.y });
+                } else {
+                  floatNcPadHits[fi].push({ pad, layer });
+                }
+              }
+            }
+            if (R > 0) {
+              const shortTol = Math.max(0, v1._r - SHORT_MARGIN);
+              for (const ri of candidateRegions(layer, v1._bbox)) {
+                const keyR = layer + ':' + ri;
+                if (seenR.has(keyR)) continue;
+                seenR.add(keyR);
+                const reg = regions[ri];
+                if (!bboxesOverlap(v1._bbox, reg.bbox, CONTACT_TOL)) continue;
+                if (!reg.net) {
+                  const fj = floatRegIdx.get(ri);
+                  if (fj !== undefined && pointNearIsland(v1.x, v1.y, reg, v1._r + CONTACT_TOL)) fDsu.unite(fi, fj);
+                } else if (pointNearIsland(v1.x, v1.y, reg, shortTol)) {
+                  recordNamedHit(fi, { net: reg.net, kind: reg.kind, line: reg.line, layer, x: v1.x, y: v1.y });
+                }
+              }
+            }
+          }
+        } else {
+          // Floating region (solid FILL or unnamed POURED island)
+          const r1 = regions[fn.idx];
+          const isLarge = regionIsLarge[fn.idx] === 1;
+          const qBox = [r1.bbox[0] - CONTACT_TOL, r1.bbox[1] - CONTACT_TOL, r1.bbox[2] + CONTACT_TOL, r1.bbox[3] + CONTACT_TOL];
+          const segCands = isLarge ? null : queryGrid(segGrid, r1.layer, qBox);
+          const checkSeg = si => {
+            const seg = segs[si];
+            if (seg.layer !== r1.layer || seg.kind === 'spoke' || !bboxesOverlap(seg.bbox, r1.bbox, CONTACT_TOL)) return;
+            if (!seg.net) {
+              const fj = floatSegIdx.get(si);
+              if (fj !== undefined && segNearIsland(seg.x1, seg.y1, seg.x2, seg.y2, r1, seg.hw + CONTACT_TOL)) fDsu.unite(fi, fj);
+            } else if (segNearIsland(seg.x1, seg.y1, seg.x2, seg.y2, r1, Math.max(0, seg.hw - SHORT_MARGIN))) {
+              const [sx, sy] = segRegPoint(seg, r1);
+              recordNamedHit(fi, { net: seg.net, kind: seg.kind, line: seg.line, layer: r1.layer, x: sx, y: sy });
+            }
+          };
+          if (segCands) { for (const si of segCands) checkSeg(si); }
+          else { for (let si = 0; si < S; si++) checkSeg(si); }
+
+          const viaCands = isLarge ? null : queryGrid(viaGrid, r1.layer, qBox);
+          const checkVia = vi => {
+            const via = vias[vi];
+            const vLayers = via.layers && via.layers.length ? via.layers : activeLayers;
+            if (!vLayers.includes(r1.layer) || !bboxesOverlap(via._bbox, r1.bbox, CONTACT_TOL)) return;
+            if (!via.net) {
+              const fj = floatViaIdx.get(vi);
+              if (fj !== undefined && pointNearIsland(via.x, via.y, r1, via._r + CONTACT_TOL)) fDsu.unite(fi, fj);
+            } else if (pointNearIsland(via.x, via.y, r1, Math.max(0, via._r - SHORT_MARGIN))) {
+              recordNamedHit(fi, { net: via.net, kind: 'via', line: via.line, layer: r1.layer, x: via.x, y: via.y });
+            }
+          };
+          if (viaCands) { for (const vi of viaCands) checkVia(vi); }
+          else { for (let vi = 0; vi < V; vi++) checkVia(vi); }
+
+          const padCands = isLarge ? null : queryGrid(padGrid, r1.layer, qBox);
+          const checkPad = pi => {
+            const pad = points[pi];
+            const pLayers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
+            if (!pLayers.includes(r1.layer) || !bboxesOverlap(pad._bbox, r1.bbox, CONTACT_TOL)) return;
+            const hit = pad.shape ? padNearIsland(pad, r1, 0) : pointInIsland(pad.x, pad.y, r1);
+            if (!hit) return;
+            if (pad.net) {
+              recordNamedHit(fi, { net: pad.net, kind: 'pad:' + pad.pin, line: pad.line, layer: r1.layer, x: pad.x, y: pad.y });
+            } else {
+              floatNcPadHits[fi].push({ pad, layer: r1.layer });
+            }
+          };
+          if (padCands) { for (const pi of padCands) checkPad(pi); }
+          else { for (let pi = 0; pi < P; pi++) checkPad(pi); }
+
+          const regCands = isLarge ? null : candidateRegions(r1.layer, qBox);
+          const checkReg = rj => {
+            if (rj === fn.idx) return;
+            const r2 = regions[rj];
+            if (r2.layer !== r1.layer || !bboxesOverlap(r1.bbox, r2.bbox, CONTACT_TOL)) return;
+            if (!r2.net) {
+              const fj = floatRegIdx.get(rj);
+              if (fj !== undefined && fj > fi && regionsTouch(r1, r2, CONTACT_TOL)) fDsu.unite(fi, fj);
+            } else if (regionsTouch(r1, r2, 0)) {
+              const cx = (Math.max(r1.bbox[0], r2.bbox[0]) + Math.min(r1.bbox[2], r2.bbox[2])) / 2;
+              const cy = (Math.max(r1.bbox[1], r2.bbox[1]) + Math.min(r1.bbox[3], r2.bbox[3])) / 2;
+              recordNamedHit(fi, { net: r2.net, kind: r2.kind, line: r2.line, layer: r1.layer, x: cx, y: cy });
+            }
+          };
+          if (regCands) { for (const rj of regCands) checkReg(rj); }
+          else { for (let rj = 0; rj < R; rj++) checkReg(rj); }
+        }
+      }
+
+      // Group floating primitives by connected component and emit shorts for cross-net bridges
+      const compMap = new Map();
+      for (let fi = 0; fi < F; fi++) {
+        const root = fDsu.find(fi);
+        let comp = compMap.get(root);
+        if (!comp) {
+          comp = { nodes: [], namedByNet: new Map(), ncPads: new Map() };
+          compMap.set(root, comp);
+        }
+        comp.nodes.push(floatNodes[fi]);
+        for (const h of floatNamedHits[fi]) {
+          if (!comp.namedByNet.has(h.net)) comp.namedByNet.set(h.net, h);
+        }
+        for (const nc of floatNcPadHits[fi]) {
+          if (!comp.ncPads.has(nc.pad.pin)) comp.ncPads.set(nc.pad.pin, nc);
+        }
+      }
+
+      for (const comp of compMap.values()) {
+        const touchedNets = [...comp.namedByNet.keys()].sort();
+        if (!touchedNets.length) continue;
+        const bridgeLines = [...new Set(comp.nodes.map(n => n.line))].sort((a, b) => a - b);
+        const bridgeKinds = [...new Set(comp.nodes.map(n => n.kind))].sort();
+        const bridgeLayers = [...new Set(comp.nodes.flatMap(n => n.layers))].sort((a, b) => a - b);
+        const bridgeInfo = { kinds: bridgeKinds, lines: bridgeLines, layers: bridgeLayers };
+        const floatKindTags = bridgeKinds.map(k => 'floating:' + k);
+
+        // Cross-net bridge between >= 2 distinct named nets
+        for (let a = 0; a < touchedNets.length; a++) {
+          const netA = touchedNets[a], hA = comp.namedByNet.get(netA);
+          for (let b = a + 1; b < touchedNets.length; b++) {
+            const netB = touchedNets[b], hB = comp.namedByNet.get(netB);
+            const layer = hA.layer === hB.layer ? hA.layer : Math.min(hA.layer, hB.layer);
+            const sx = (hA.x + hB.x) / 2, sy = (hA.y + hB.y) / 2;
+            addShort(layer, netA, netB, hA.kind, hB.kind, hA.line, hB.line, sx, sy, {
+              kinds: [hA.kind, hB.kind, ...floatKindTags],
+              lines: [hA.line, hB.line, ...bridgeLines],
+              floating: true,
+              bridge: bridgeInfo
+            });
+          }
+        }
+
+        // Named net bridged to an unconnected (NC) pad through floating copper
+        for (const { pad, layer } of comp.ncPads.values()) {
+          for (const netA of touchedNets) {
+            const hA = comp.namedByNet.get(netA);
+            pad.copperNear.push({ net: netA, line: bridgeLines[0], layer, kind: 'floating:' + bridgeKinds[0] });
+            addShort(layer, netA, 'NC:' + pad.pin, hA.kind, 'pad:' + pad.pin, hA.line, pad.line, pad.x, pad.y, {
+              kinds: [hA.kind, 'pad:' + pad.pin, ...floatKindTags],
+              lines: [hA.line, pad.line, ...bridgeLines],
+              floating: true,
+              bridge: bridgeInfo
+            });
+          }
+        }
+      }
+    }
+
     // Build unpoured POUR map (pours whose id did NOT have a POURED entry)
     const unpouredByNet = new Map();
     for (const pr of pours) {
@@ -1391,6 +1703,7 @@ const CopperEngine = (() => {
         foreignShorts: shorts.length
       },
       connectedNetNames: connectedNets,
+      netMembers: nets,
       opens: openNets,
       indeterminate: indeterminateNets,
       conflicts: copperConflicts,
@@ -1403,25 +1716,59 @@ const CopperEngine = (() => {
     if (!beforeCopper.hasRouting || !afterCopper.hasRouting) {
       return { comparable: false, reason: 'one_or_both_unrouted', newlyOpened: [], resolvedOpens: [], newShorts: [] };
     }
-    const beforeConn = new Set(beforeCopper.connectedNetNames || []);
+    // Compare by the complete pin partition when it survives an exact rename.
+    // A split or merge has no unique successor, even if one branch kept the name.
+    const aliases=new Map(), incomparable=[], excluded=new Set();
+    if (beforeCopper.netMembers instanceof Map && afterCopper.netMembers instanceof Map) {
+      const oldByPin=new Map(), newByPin=new Map();
+      for (const [name,pins] of beforeCopper.netMembers) for(const p of pins)oldByPin.set(p,name);
+      for (const [name,pins] of afterCopper.netMembers) for(const p of pins)newByPin.set(p,name);
+      const names=(pins,index)=>[...new Set(pins.map(p=>index.get(p)).filter(Boolean))].sort();
+      const origins=new Map();
+      for (const [name,pins] of afterCopper.netMembers) origins.set(name,names(pins,oldByPin));
+      for (const [name,pins] of beforeCopper.netMembers) {
+        const next=names(pins,newByPin);
+        const current=next[0];
+        if (next.length!==1 || origins.get(current).length!==1) {
+          excluded.add(name);
+          incomparable.push({before:name,after:next,reason:next.length>1?'split':current?'merge':'removed'});
+        } else if (current!==name) aliases.set(name,current);
+      }
+    }
+    const currentName=name=>aliases.get(name)??name;
+    const beforeConn = new Map((beforeCopper.connectedNetNames || []).filter(n=>!excluded.has(n)).map(n=>[currentName(n),n]));
     const afterOpenMap = new Map((afterCopper.opens || []).map(o => [o.net, o]));
     const beforeOpenSet = new Set((beforeCopper.opens || []).map(o => o.net));
     const afterConn = new Set(afterCopper.connectedNetNames || []);
 
     const newlyOpened = [];
     for (const [net, info] of afterOpenMap) {
-      if (beforeConn.has(net)) newlyOpened.push(info);
+      if (beforeConn.has(net)) newlyOpened.push({...info,before:beforeConn.get(net)});
     }
     const resolvedOpens = [];
     for (const net of beforeOpenSet) {
-      if (afterConn.has(net)) resolvedOpens.push(net);
+      if (!excluded.has(net) && afterConn.has(currentName(net))) resolvedOpens.push(currentName(net));
     }
-    const shortKey = s => s.layer + '|' + s.nets.join('|') + '|' + Math.round(s.x / 10) + '|' + Math.round(s.y / 10);
-    const beforeShortKeys = new Set((beforeCopper.shorts || []).map(shortKey));
-    const newShorts = (afterCopper.shorts || []).filter(s => !beforeShortKeys.has(shortKey(s)));
+    // Match one contact at a time, independent of source line numbers.
+    const shortKey=(s,names)=>JSON.stringify([s.layer,names.slice().sort(),s.x,s.y,s.kinds.slice().sort()]);
+    const unmatched=new Map(),newShorts=[],existingShorts=[];
+    for(const s of beforeCopper.shorts||[]){
+      const k=shortKey(s,s.nets.map(currentName));
+      if(!unmatched.has(k))unmatched.set(k,[]);
+      unmatched.get(k).push(s);
+    }
+    for(const s of afterCopper.shorts||[]){
+      const prior=unmatched.get(shortKey(s,s.nets))?.pop();
+      if(prior)existingShorts.push(s);
+      else newShorts.push(s);
+    }
 
     return {
       comparable: true,
+      incomparable,
+      alignedNames:[...aliases].map(([before,after])=>({before,after})),
+      existingShorts,
+      removedShorts:[...unmatched.values()].flat(),
       newlyOpened,
       resolvedOpens,
       newShorts

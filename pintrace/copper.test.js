@@ -82,6 +82,41 @@ test('multi-layer via + inner layer + pad-edge + through-hole bottom routing all
   assert.equal(c.summary.foreignShorts, 0);
 });
 
+test('an approved rename cannot hide a severed inner trace, even without requireCopper',()=>{
+  const base=makeMultiLayerBoard();
+  const alias=text=>text.replaceAll('SIG1','DEBUG');
+  const ok=alias(base), bad=alias(makeMultiLayerBoard({breakTrack:true}));
+  const intent='保护 J1-1，允许将 SIG1 改名为 DEBUG';
+  const {freezeContract,verifyContract,verificationExitCode}=require('./chain');
+  const contract=freezeContract(parse(base,'base'),require('./intent').contractOptions({intent}));
+  assert.deepEqual(contract.checks.retainConnected,['SIG1']);
+  assert.equal(exitCode(compare(base,ok,{intent})),0);
+  assert.equal(exitCode(compare(base,ok)),3);
+  assert.equal(verificationExitCode(verifyContract(contract,parse(ok,'ok'))),0);
+  const r=compare(base,bad,{intent});
+  assert.equal(r.status,'renamed');
+  assert.deepEqual(r.copperDiff.newlyOpened.map(o=>o.net),['DEBUG']);
+  assert.equal(r.copperDiff.newlyOpened[0].before,'SIG1');
+  assert.equal(r.copperDiff.newlyOpened[0].islands.length,2);
+  assert.equal(exitCode(r),5);
+  assert.equal(exitCode(compare(base,bad)),5);
+  assert.equal(verificationExitCode(verifyContract(contract,parse(bad,'bad'))),5);
+  assert.deepEqual(compare(bad,base).copperDiff.resolvedOpens,['SIG1']);
+  assert.equal(verificationExitCode(verifyContract(contract,parse('(\nDEBUG\nJ1-1\nU1-1\n)','no PCB'))),3);
+});
+
+test('a split or merge is not attributed to the surviving name, and contacts can be matched across a rename',()=>{
+  const base=makeMultiLayerBoard();
+  const split=base.replace('"padNet":"SIG1"','"padNet":"BRANCH"');
+  assert.equal(compare(base,split).copperDiff.incomparable[0].reason,'split');
+  assert.equal(compare(split,base).copperDiff.incomparable[0].reason,'merge');
+  const touched=makeMultiLayerBoard({shortTrack:true});
+  const d=compare(touched,touched.replaceAll('SIG1','DEBUG')).copperDiff;
+  assert.equal(d.existingShorts.length,1);
+  assert.equal(d.newShorts.length,0);
+  assert.equal(compare(touched,base).copperDiff.removedShorts.length,1);
+});
+
 test('removing vias or breaking inner-layer trace detects PHYSICAL OPEN and copperDiff regression', () => {
   const base = makeMultiLayerBoard();
   for (const broken of [makeMultiLayerBoard({ includeVia: false }), makeMultiLayerBoard({ breakTrack: true })]) {

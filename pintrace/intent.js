@@ -146,7 +146,7 @@ const IntentCompiler = (() => {
       allow.removePins.length ? '允许移除：' + allow.removePins.join('、') : null,
       allow.renameNets.length ? '允许改名：' + allow.renameNets.map(r => r.from + '→' + r.to).join('、') : null,
       checks.minWidthMil ? '受保护网络最小线宽：' + checks.minWidthMil + ' mil' : null,
-      '信号链路核对：' + (checks.checkSeriesChains ? '开启' : '关闭') + ' · 物理实铜连通：' + (checks.requireCopper ? '强制' : '仅检冲突与短路')
+      '信号链路核对：' + (checks.checkSeriesChains ? '开启' : '关闭') + ' · 物理实铜连通：' + (checks.requireCopper ? '强制' : '检查冲突和短路，保持基准板中已连通的保护网络')
     ].filter(Boolean);
 
     return {

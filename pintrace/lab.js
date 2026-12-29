@@ -87,6 +87,11 @@ function widthDemo(narrow) {
   }).map(row=>narrow&&row.includes('"netName":"TX"')&&row.includes('"startX":269') ?
     row.replace('"width":7','"width":6') : row).join('\n');
 }
+// A floating copper line crosses TX and RX. Both logical assignments stay unchanged.
+function bridgeDemo() {
+  const line={layerId:1,startX:194,startY:212,endX:194,endY:128,width:6,netName:''};
+  return widthDemo(false)+'\n'+JSON.stringify({type:'LINE',id:'bridge'})+'||'+JSON.stringify(line)+'|';
+}
 function seriesDemo(swap) {
   return ['(\nTX\nJ1-3\nR1-1\n)', '(\nRX\nJ1-4\nR2-1\n)',
     '(\nMCU_TX\nR1-2\n' + (swap ? 'U1-3' : 'U1-2') + '\n)',
@@ -95,4 +100,5 @@ function seriesDemo(swap) {
 if(typeof module!=='undefined'){
   module.exports=teachingBoard;
   module.exports.widthDemo=widthDemo;
+  module.exports.bridgeDemo=bridgeDemo;
 }

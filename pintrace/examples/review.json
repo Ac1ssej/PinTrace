@@ -34,5 +34,14 @@
     "before": "(\nTX\nJ1-3\nU1-2\n)\n(\nRX\nJ1-4\nU1-3\n)\n",
     "after": "(\nTX\nJ1-3\nU1-2\n)\n(\nRX\nJ1-4\nU1-3\nTP1-1\n)\n",
     "control": "(\nTX\nJ1-3\nU1-2\nTP1-1\n)\n(\nRX\nJ1-4\nU1-3\n)\n"
+  },
+  {
+    "name": "return-pin",
+    "intent": "保护 J1-1，追踪链路，允许在 TX 上新增 TP2-1",
+    "reason": "SIGNAL_CHAIN_RETARGETED",
+    "detail": "R1 → J1-3",
+    "before": "(\nTX\nJ1-1\nR1-1\n)\n(\nRETURN\nR1-2\nJ1-2\nTP1-1\n)\n(\nAUX\nJ1-3\nU1-1\n)",
+    "after": "(\nTX\nJ1-1\nR1-1\nTP2-1\n)\n(\nRETURN\nR1-2\nJ1-3\nTP1-1\n)\n(\nAUX\nJ1-2\nU1-1\n)",
+    "control": "(\nTX\nJ1-1\nR1-1\nTP2-1\n)\n(\nRETURN\nR1-2\nJ1-2\nTP1-1\n)\n(\nAUX\nJ1-3\nU1-1\n)"
   }
 ]

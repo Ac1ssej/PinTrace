@@ -457,7 +457,8 @@ function parseBoard(text, label) {
         id: pid, name: body.name || pid, layer: body.layerId, net: body.netName || '',
         subpaths, bbox: [x0, y0, x1, y1], hasPoured, line: lno
       });
-      if (hasPoured && body.netName) {
+      if (hasPoured) {
+        const pourNet = body.netName || '';
         for (const pf of pouredEntry.body.pourFill) {
           const decoded = _copper.decodePathList(pf.path, 10);
           if (!decoded.length) continue;
@@ -470,7 +471,7 @@ function parseBoard(text, label) {
               if (sp.bbox[3] > iy1) iy1 = sp.bbox[3];
             }
             pouredIslands.push({
-              kind: 'poured', pourId: pid, layer: body.layerId, net: body.netName,
+              kind: 'poured', pourId: pid, layer: body.layerId, net: pourNet,
               subpaths: decoded, bbox: [ix0, iy0, ix1, iy1], line: pouredEntry.line
             });
           } else if (Number.isFinite(pf.strokeWidth) && pf.strokeWidth > 0) {
@@ -480,7 +481,7 @@ function parseBoard(text, label) {
                 pouredSpokes.push({
                   x1: sp.pts[k - 1][0], y1: sp.pts[k - 1][1],
                   x2: sp.pts[k][0], y2: sp.pts[k][1],
-                  width: w, layer: body.layerId, net: body.netName, line: pouredEntry.line
+                  width: w, layer: body.layerId, net: pourNet, line: pouredEntry.line
                 });
               }
             }

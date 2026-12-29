@@ -26,6 +26,12 @@ function showBoard(root,review,report){
     for(const island of net.islands)for(const p of island)if(!notices.has(p.pin))notices.set(p.pin,'断路 · '+net.net);
   }
   const widthIssues=report.verification?.violations.filter(v=>v.code==='TRACE_TOO_NARROW')||[];
+  const bridges=(report.copperDiff?.newShorts||[]).filter(v=>v.floating);
+  const bridgeLines=new Set(bridges.flatMap(v=>v.bridge.lines));
+  for(const hit of bridges)for(const net of hit.nets)for(const pin of review.parsed[1].nets.get(net)||[]){
+    if(!notices.has(pin))notices.set(pin,'无网名铜桥');
+  }
+  const bridgeTrack=layouts[1]?.tracks.find(t=>bridgeLines.has(t.line));
   const native=report.nativeStage?.track;
   const target=native ? {net:'SWCLK',layer:native.layer,start:[native.startX,native.startY],end:[native.endX,native.endY],actual:native.lineWidth} : widthIssues[0];
   if(target)for(const pin of review.parsed[1].nets.get(target.net)||[]) {
@@ -96,6 +102,14 @@ function showBoard(root,review,report){
   el(title,'b','','焊盘复核');
   const count=el(title,'span','');
   if(target)button(info,'定位 '+target.net+' · '+target.actual+' mil',focusTrace).className='focus-trace';
+  if(bridgeTrack)button(info,'定位无网名铜桥 · 行 '+bridgeTrack.line,()=>{
+    if(side!==1){side=1;fit();inspect();}
+    frame.cx=(bridgeTrack.x+bridgeTrack.ex)/2;
+    frame.cy=(bridgeTrack.y+bridgeTrack.ey)/2;
+    frame.scale=Math.max(frame.base,Math.min(frame.base*90,(width()-60)/(Math.abs(bridgeTrack.x-bridgeTrack.ex)+160),
+      (height()-100)/(Math.abs(bridgeTrack.y-bridgeTrack.ey)+80)));
+    draw();
+  }).className='focus-bridge';
   const finder=el(info,'input','finder');
   finder.placeholder='查找引脚，如 USB1-5';
   finder.setAttribute('aria-label','查找焊盘');
@@ -173,7 +187,7 @@ function showBoard(root,review,report){
     for(const t of layout.tracks){
       const lit=!!active?.net && t.net===active.net;
       c.lineWidth=Math.max(0.65,Math.min(10,t.width*s*0.65));
-      c.strokeStyle=lit?'#b6e681':t.layer===1?'#338273aa':t.layer===2?'#75a9c788':'#b38cc866';
+      c.strokeStyle=side===1&&bridgeLines.has(t.line)?'#ff8755':lit?'#b6e681':t.layer===1?'#338273aa':t.layer===2?'#75a9c788':'#b38cc866';
       c.beginPath();c.moveTo(sx(t.x),sy(t.y));
       if(t.angle && Math.abs(t.angle)<359.99){
         const dx=t.ex-t.x,dy=t.ey-t.y,ang=t.angle*Math.PI/180;

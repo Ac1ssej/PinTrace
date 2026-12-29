@@ -25,6 +25,8 @@ node pintrace/cli.js freeze pintrace/examples/base.net --intent "$rule" --out ba
 
 对于有明确线宽约定的 PCB，可用 `保护 H1-2，要求最小线宽 8 mil，要求物理铜连通`。线宽只检查保护引脚直接所在网络的 LINE 和 ARC，不推断串联器件另一端、铺铜颈部或制造商规则。低于约定返回 4，缺少证据时报告无法判定。原生 DRC 结果应来自对应版本的客户端实测。可用 `node pintrace/agent-check.js` 独立复查四例 MCP 传输。
 
+板文件冻结时保留已连通的保护网络。若旧文件缺少必要数据，请核对原始意图，用改前基准重新冻结。对照 copperDiff 的 alignedNames、incomparable、existingShorts、newShorts、removedShorts，区分改名、无法逐网比较、既有、新增和未再匹配的接触。核对无网名桥接的 bridge.lines、bridge.layers 和所连网络，保留未核实的既有告警。
+
 ## 修改后验证
 
 ```powershell

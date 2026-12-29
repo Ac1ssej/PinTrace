@@ -71,6 +71,7 @@ function render(rulesOnly=false){
         if(x.broken)return [x.pin,'原路径 '+(x.broken.map(c=>path(c,c.to)).join('、')||'无')+
           '　/　新路径 '+(x.retargeted.map(e=>path(e,e.pin)).join('、')||'无')];
         if(x.lost)return [x.pin,'缺少 '+(x.lost.join('、')||'无')+'　/　意外接入 '+(x.unexpected.join('、')||'无')];
+        if(x.floating)return [x.nets.join(' × '),'无网名铜桥 · '+x.bridge.layers.map(l=>'L'+l).join('/')+' · 桥接记录行 '+x.bridge.lines.join('/')+' · 涉及行 '+x.lines.slice(0,2).join('/')];
         if(x.nets)return [x.nets.join(' × '),'疑似短路 · 层 '+x.layer+' · 行 '+x.lines.join('/')];
         if(x.copperNets)return [x.pin,'焊盘 '+(x.net||'空网')+' · 实铜 '+x.copperNets.join('、')+(x.line?' · 行 '+x.line:'')];
         if(x.islandCount)return [x.net,'分为 '+x.islandCount+' 个孤岛'];
@@ -121,7 +122,14 @@ function render(rulesOnly=false){
       const cop=ev?.copper;
       return (i?'新版':'基准版')+' · '+x.components+' 器件，'+x.padRecords+' 焊盘'+(cop?'，'+cop.layersUsed.length+' 铜层，实铜连通 '+cop.summary.connectedNets+'/'+cop.summary.multiPinNets+' 网':'');
     }).join('　/　'),'meta');
-    if(newOpens.length)section('新增断路 · 按铜连通分组',newOpens,x=>[x.net,
+    if(r.copperDiff?.comparable){
+      const d=r.copperDiff;
+      if(d.existingShorts.length||d.removedShorts.length||d.newShorts.length)
+        element(root,'p','疑似异网接触 · 既有 '+d.existingShorts.length+'　新增 '+d.newShorts.length+'　未再匹配 '+d.removedShorts.length+'。既有告警仍参与整板核验。','meta');
+      section('网络拓扑变化 · 无法逐网比较铜连通',d.incomparable,x=>[x.before,
+        ({split:'拆分',merge:'合并',removed:'原成员均未找到'})[x.reason]+'　'+x.after.join('、')]);
+    }
+    if(newOpens.length)section('新增断路 · 按铜连通分组',newOpens,x=>[x.before===x.net?x.net:x.before+' → '+x.net,
       x.islands.map((items,i)=>'第 '+(i+1)+' 组　'+items.map(p=>p.pin).join('、')).join('\n')],'priority');
     if(newShorts.length)section('新版新增疑似异网接触',newShorts,x=>[x.nets.join(' × '),'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+x.lines.join('/')],'priority');
     section('空网焊盘接触 · 需核对封装及设计意图',conflicts.filter(p=>!p.net),p=>[p.pin,
@@ -178,6 +186,11 @@ for(const btn of buttons) btn.onclick=()=>{
   clearIntent();
   const boardCase=key==='board'||key==='break';
   rules[0].value=key==='renamed'?'':boardCase&&globalThis.realBoard?'USB1':'J1';
+  if(key==='bridge'||key==='renamegap'){
+    rules[0].value='J1-3';
+    activeIntent=byId('intentInput').value=key==='bridge'?'保护 J1-3，要求物理铜连通':'保护 J1-3，允许将 TX 改名为 DBG_TX';
+    hint.textContent='演示规则已启用 · '+activeIntent;
+  }
   if(key==='width'){
     rules[0].value='J1-3';
     activeIntent=byId('intentInput').value='保护 J1-3，要求最小线宽 7 mil';
@@ -194,7 +207,11 @@ for(const btn of buttons) btn.onclick=()=>{
     source[i]='demo';
     uploads[i].value='';
     const name=i?key:'base';
-    if(key==='width'){
+    if(key==='bridge'||key==='renamegap'){
+      const base=widthDemo(false);
+      f.value=!i?base:key==='bridge'?bridgeDemo():breakTrace(base,false).replaceAll('"TX"','"DBG_TX"');
+      titles[i].textContent='教学板 · '+(!i?'原始收发线':key==='bridge'?'无网名线段跨接 TX 与 RX':'TX 改名并丢失一段走线');
+    }else if(key==='width'){
       f.value=widthDemo(i===1);
       titles[i].textContent='教学板 · '+(i?'局部线宽 6 mil':'原线宽 7 mil');
     }else if(boardCase){

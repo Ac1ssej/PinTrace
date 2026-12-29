@@ -46,7 +46,10 @@ test('width is explicit in the frozen contract and cannot pass on a netlist or a
   const net='(\nTX\nJ1-3\nU1-5\n)';
   assert.equal(verifyContract(frozen,parse(net,'net')).verdict,'INDETERMINATE');
   const noTx=board.split('\n').filter(l=>!l.includes('"netName":"TX"')).join('\n');
-  assert.equal(verifyContract(frozen,parse(noTx,'without tracks')).verdict,'INDETERMINATE');
+  const missing=verifyContract(frozen,parse(noTx,'without tracks'));
+  assert.ok(missing.indeterminate.some(x=>x.code==='NO_WIDTH_EVIDENCE'));
+  assert.equal(missing.verdict,'FAIL');
+  assert.ok(missing.violations.some(x=>x.code==='PHYSICAL_OPEN_CIRCUIT' && x.net==='TX'));
   for(const clause of ['0 mil','-7 mil','7 mm','7','7 mil，要求最小线宽 5 mil'])
     assert.throws(()=>compileIntent('保护 J1，要求最小线宽 '+clause));
 });

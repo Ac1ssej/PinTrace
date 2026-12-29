@@ -89,10 +89,12 @@ const ChainEngine = (() => {
       const cur = queue.shift();
       const peers = parsed.nets.get(cur.net) || [];
       for (const peer of peers) {
-        if (peer === cur.fromPin) continue;
+        if (peer === cur.fromPin || peer === startPin) continue;
         const ref = peer.split('-')[0];
-        if (cur.visitedComps.has(ref)) continue;
-        const pt = passThrough.get(ref);
+        // Do not traverse the same component twice. Another pin on the source
+        // connector is still a real endpoint when reached via a series part.
+        if (!cur.via.length && cur.visitedComps.has(ref)) continue;
+        const pt = cur.visitedComps.has(ref) ? null : passThrough.get(ref);
         if (pt && cur.via.length < maxHops) {
           const otherPin = pt.pins[0] === peer ? pt.pins[1] : pt.pins[0];
           const nextNet = parsed.pins.get(otherPin);
@@ -229,6 +231,10 @@ const ChainEngine = (() => {
     }
 
     const networks = new Set(pinSpecs.map(s => s.net).filter(Boolean));
+    if (!checks.requireCopper && parsed.layout?.copper) {
+      const kept=parsed.layout.copper.connectedNetNames.filter(n=>networks.has(n));
+      checks.retainConnected=kept;
+    }
     const seen = new Set();
     for (const {pin, net} of allow.addPins) {
       if (parsed.pins.has(pin) || parsed.unconnected.has(pin) || seen.has(pin) || !networks.has(net))
@@ -273,6 +279,8 @@ const ChainEngine = (() => {
       throw Error('旧契约未保留网络目标的原始符号，请核对网名并从改前基准重新冻结契约');
     const maxHops = hopLimit(contract.maxHops);
     const checks = contract.checks || {};
+    if (contract.sourceFormat==='epcb2' && !checks.requireCopper && !Array.isArray(checks.retainConnected))
+      throw Error('旧板契约未记录已连通网络，请从改前基准重新冻结契约');
     const allow = normalizeAllow(contract.allow);
 
     const renameMap = new Map();
@@ -388,7 +396,6 @@ const ChainEngine = (() => {
         const expectedKey = c => pathKey(c.to, c, expectedNetName);
         const curEndPins = new Set(curTrace.endpoints.map(currentKey));
         const expEndPins = new Set(spec.chains.map(expectedKey));
-        const allowAdd = addAllowByNet.get(actualNet) || new Set();
         const broken = [];
         for (const c of spec.chains) {
           if (!curEndPins.has(expectedKey(c)) && !removeAllowSet.has(c.to) && !moveAllowMap.has(c.to)) {
@@ -397,7 +404,7 @@ const ChainEngine = (() => {
         }
         const retargeted = [];
         for (const e of curTrace.endpoints) {
-          if (!expEndPins.has(currentKey(e)) && !(e.net === actualNet && allowAdd.has(e.pin))) {
+          if (!expEndPins.has(currentKey(e)) && !addAllowByNet.get(e.net)?.has(e.pin)) {
             retargeted.push(e);
           }
         }
@@ -462,7 +469,8 @@ const ChainEngine = (() => {
           violations.push({ code: 'FOREIGN_COPPER_SHORT', ...s });
         }
       }
-      if (checks.requireCopper) {
+      if (checks.requireCopper || checks.retainConnected?.length) {
+        const required=checks.requireCopper ? protectedNetsChecked : checks.retainConnected.map(expectedNetName);
         if (!protectedNetsChecked.size) indeterminate.push({code:'NO_CONNECTED_TARGET'});
         for (const spec of contract.pins) {
           if (spec.unconnected && candidateParsed.unconnected.has(spec.pin) && !candidateParsed.layout.byPin?.get(spec.pin)?.length)
@@ -474,7 +482,7 @@ const ChainEngine = (() => {
           const openByNet = new Map(copper.opens.map(o => [o.net, o]));
           const indetByNet = new Map(copper.indeterminate.map(o => [o.net, o]));
           const connected = new Set(copper.connectedNetNames);
-          for (const net of protectedNetsChecked) {
+          for (const net of required) {
             if (openByNet.has(net)) {
               violations.push({ code: 'PHYSICAL_OPEN_CIRCUIT', ...openByNet.get(net) });
             } else if (indetByNet.has(net)) {
@@ -485,7 +493,7 @@ const ChainEngine = (() => {
           }
         }
       }
-    } else if (checks.requireCopper) {
+    } else if (checks.requireCopper || checks.retainConnected?.length) {
       indeterminate.push({ code: 'NO_BOARD_GEOMETRY', reason: 'netlist-only input cannot verify physical copper' });
     }
 
