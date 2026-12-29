@@ -3,6 +3,11 @@ const assert=require('node:assert/strict');
 const read=name=>require('node:fs').readFileSync(__dirname+'/examples/'+name+'.net','utf8');
 const {compare}=require('./engine');
 const base=read('base');
+test('LCEDA Pro 4.1.128 Protel2 first-line header, UTF-8 BOM and Windows line endings',()=>{
+  const realFormat='\uFEFFPROTEL NETLIST 2.0\r\n[\r\nDESIGNATOR\r\nJ1\r\n]\r\n(\r\nUSB_DM \r\nJ1-5 TYPE-C 16PIN-DN2 Input   \r\n)\r\n';
+  assert.equal(compare(realFormat,'(\nUSB_DM\nJ1-5\n)').status,'same');
+  assert.throws(()=>compare('PROTEL NETLIST 3.0\n'+base,base),/Protel2/);
+});
 const net=(name,...pins)=>['(',name,...pins,')',''].join('\n');
 test('same connections with different order and line endings',()=>{
   assert.equal(compare(base,read('renamed').replace('UART_TX','TX').replace(/\r?\n/g,'\r\n')).status,'same');

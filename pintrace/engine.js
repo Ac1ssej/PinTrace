@@ -11,6 +11,7 @@ const PinTrace = (() => {
       line++;
       const s=raw.trim();
       if (!s) continue;
+      if (line===1 && s==='PROTEL NETLIST 2.0') continue;
       if (/[\x00\uFFFD]/.test(s)) fail('无法解码，请使用 UTF-8 网表');
       if (state==='component') {
         if (s===']') state='outside';
