@@ -8,7 +8,7 @@ browser = sys.argv[1] if len(sys.argv)>1 else os.path.join(
     os.environ.get('PROGRAMFILES', ''), 'Google', 'Chrome', 'Application', 'chrome.exe')
 with TemporaryDirectory() as work:
     d = Path(work)
-    for n in ('engine.js','samples.js','ui.js'):
+    for n in ('pcb.js','engine.js','samples.js','ui.js'):
         shutil.copy(root / n,d / n)
     html = (root/'index.html').read_text(encoding='utf8')
     (d/'smoke.html').write_text(html.replace('</html>', '<script src="smoke.js"></script></html>'), encoding='utf8')

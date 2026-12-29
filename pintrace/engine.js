@@ -1,7 +1,9 @@
 'use strict';
 const PinTrace = (() => {
+  const boardParser = typeof module!=='undefined' ? require('./pcb') : parseBoard;
   const order = (a,b) => a < b ? -1 : a > b ? 1 : 0;
   function parse(text, label) {
+    if(text.trimStart().startsWith('{'))return boardParser(text,label);
     const nets = new Map(), pins = new Map();
     let state='outside', name, line=0;
     const fail = msg => { throw new Error(label+' · 第 '+line+' 行 · '+msg); };
@@ -36,7 +38,7 @@ const PinTrace = (() => {
     if (state!=='outside') fail('存在未闭合的块');
     if (!nets.size) fail('没有网络');
     for (const group of nets.values()) group.sort(order);
-    return {nets,pins};
+    return {nets,pins,unconnected:new Set(),stats:{format:'Protel2'}};
   }
   function project(from,to) {
     const result=[];
@@ -74,7 +76,7 @@ const PinTrace = (() => {
     }
     const changed=!!(splits.length || merges.length || added.length || removed.length);
     const status=changed?'changed':renames.length?'renamed':'same';
-    return {status, oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
+    return {status,inputs:[a.stats,b.stats],oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
       splits,merges,added,removed,renames,moved};
   }
   return {compare};
