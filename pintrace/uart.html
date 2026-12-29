@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>PinTrace · 串口改板实机复盘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#152f3c;font:16px/1.6 system-ui,"Microsoft Yahei",sans-serif}
+main{max-width:1080px;margin:auto;padding:24px 25px 40px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd6dc;padding-bottom:12px;color:#526579;font-size:14px}header b{font:bold 21px monospace;color:#006455}
+h1{font-size:clamp(25px,4vw,38px);line-height:1.3;margin:25px 0 8px}h2{font-size:20px;margin:0}p{margin:6px 0}small,footer{font-size:14px;color:#516478}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:20px 0 12px}button{font:inherit;font-weight:600;cursor:pointer;color:#274151;padding:10px 12px;border:1px solid #c5d2dc;background:white;border-radius:8px}
+button:hover{border-color:#087468}button[aria-pressed=true]{background:#123744;color:white;border-color:#123744}button:focus-visible,summary:focus-visible{outline:3px solid #dd8e34}
+article,aside{background:white;border:1px solid #d8e1e8;border-radius:14px;overflow:hidden}section{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px}
+figure{margin:0;background:#102735;color:white;padding:14px 16px 0}figure .row{font:14px monospace;color:#c1d8e4}svg{display:block;width:100%;height:auto}
+svg text{font:600 21px monospace;fill:#edfafc}svg .nc{fill:#94abba}svg .mark{fill:#ffa896}svg .tx{fill:#55e1be}svg .rx{fill:#ffc26a}
+.controls,aside{padding:18px}.controls button{font-size:14px;color:#80431c}.controls button[aria-pressed=true]{color:white;background:#924820}
+#result{color:#006756;font-size:25px;font-weight:bold}#result[data-fail=true]{color:#b0331c}
+#reason{min-height:75px;margin:8px 0 14px}dl{margin:0}dl div{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #e1e7ea;padding:9px 0}dd{margin:0;font-weight:bold}footer{margin-top:14px}summary{cursor:pointer;color:#125970;font-weight:bold}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 monospace}
+@media(max-width:810px){section{grid-template-columns:1fr}nav{grid-template-columns:repeat(2,1fr)}main{padding:14px}#reason{min-height:0}figure{padding:12px 5px 0}figure .row{padding:0 5px}aside,.controls{padding:12px}}
+</style>
+</head>
+<body><main>
+<header><b>⌁ PinTrace</b><span>UART　/　嘉立创 EDA 专业版 <span id="version"></span>　·　离线复盘</span></header>
+<h1>两张图都接反了，谁能发现？</h1>
+<p>改前约定只允许在 TX 加一个测试点。J1-3 必须保持 TX，J1-4 必须保持 RX。</p>
+<nav aria-label="切换工程版本">
+<button>01　冻结基准</button><button>02　加测试点</button><button>03　同步接反</button><button>04　保留测试点修复</button>
+</nav>
+<section>
+<article>
+<figure>
+<div class="row"><span id="origin"></span><span>● 顶层 TX　┄ 底层 RX</span></div>
+<svg viewBox="0 0 820 342" role="img" aria-label="走线与焊盘示意图"></svg>
+</figure>
+<div class="controls"><div class="row"><h2 id="title"></h2><button id="cut" aria-pressed="false">模拟切断 TX</button></div>
+<p id="description"></p><small>实线与虚线代表不同铜层。交叉处没有过孔。灰色 NC 表示未分配网络。</small></div>
+</article>
+<aside aria-live="polite">
+<small>PINTRACE　/　改前契约复算</small>
+<div id="result"></div><p id="reason"></p>
+<dl>
+<div><dt>原理图与 PCB 网表</dt><dd id="logical"></dd></div>
+<div><dt>铜连通模型</dt><dd id="connected"></dd></div>
+<div><dt>原生 DRC 违规</dt><dd id="drc"></dd></div>
+<div><dt>原生飞线</dt><dd id="rats"></dd></div>
+</dl>
+<small id="source"></small>
+</aside>
+</section>
+<footer>
+<p>这是自建串口测试电路。网页从实测焊盘中心和走线重建简化模型，使用 10 mil 方形接触区。原工程复核使用完整封装。网页不调用客户端，也不验证硬件。</p>
+<details><summary>查看契约、输入摘要与复算结果</summary><pre id="proof"></pre></details>
+</footer>
+</main>
+<script src="copper.js"></script><script src="pcb.js"></script><script src="chain.js"></script><script src="intent.js"></script><script src="engine.js"></script><script src="uart-model.js"></script><script src="evidence/UART-loop.js"></script><script src="uart.js"></script>
+</body></html>

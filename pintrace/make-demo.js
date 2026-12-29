@@ -21,7 +21,7 @@ function makeDemo(src,output,experiment){
   const load=n=>fs.readFileSync(path.join(__dirname,n),'utf8').replace(/\r\n?/g,'\n');
   const live=experiment ? require('./live-loop').replay(experiment) : null;
   const hashes=[];
-  let html=load('index.html').replace(/<script src="([\w.-]+)"><\/script>/g,(_,n)=>{
+  let html=load('index.html').replace(/<a href="uart.html"[^>]*>[^<]*<\/a>/,'').replace(/<script src="([\w.-]+)"><\/script>/g,(_,n)=>{
     let script=load(n);
     if(n==='lab.js')script+='\nglobalThis.realBoard='+JSON.stringify([a,b]).replace(/</g,'\\u003c')+';\n';
     if(n==='lab.js'&&live)script+='\nglobalThis.liveReview='+JSON.stringify(live).replace(/</g,'\\u003c')+';\n';

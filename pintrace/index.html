@@ -66,7 +66,7 @@ main{padding:18px 0 38px}nav{padding:13px 0}.intro h1{font-size:clamp(24px,3vw,3
 #banner>div{flex:1;min-width:190px}
 @media(max-width:650px){#loop .steps{grid-template-columns:1fr 1fr}.steps button{padding:7px;font-size:13px}}
 </style>
-<header><nav><strong><i>⌁</i> PinTrace</strong><span>EPCB2　/　PROTEL2　　● 离线复核</span></nav></header>
+<header><nav><strong><i>⌁</i> PinTrace</strong><a href="uart.html" style="color:inherit">串口实机复盘 ↗</a><span>EPCB2　/　PROTEL2　　● 离线复核</span></nav></header>
 <main>
 <div class="line intro"><h1>改板后，哪些引脚换了连接？</h1><button id="config" aria-expanded="false">导入工程 / 配置保护</button></div>
 <div class="tabs" id="cases"><b>演示</b><button data-case="board">焊盘与走线</button><button data-case="bridge">无网名铜桥</button><button data-case="renamegap">改名夹带断线</button><button data-case="width">线宽低于约定</button><button data-case="break">网表没变，走线断了</button><button data-case="series">电阻后换线</button><button data-case="mixed">测试点 + 误换线</button><button data-case="planned">按计划新增</button><button data-case="swap">串口对调</button><button data-case="merged">电源网合并</button><button data-case="renamed">仅改名</button><button data-case="base">无变化</button></div>

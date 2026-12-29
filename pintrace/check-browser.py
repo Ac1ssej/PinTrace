@@ -142,3 +142,47 @@ with TemporaryDirectory() as work:
             print(result.stderr[-500:],result.stdout[-650:])
             sys.exit(1)
         print('Live replay passed: four measured stages, trace focus, stale evidence removal, USB switch.')
+
+
+    script="""
+    const el=id=>document.getElementById(id);
+    const steps=[...document.querySelectorAll('nav button')];
+    if(steps.length!==4||!el('reason').textContent.includes('J1-3'))throw Error('initial');
+    for(const [i,code] of [0,0,4,0].entries()){
+      steps[i].click();
+      if(!el('result').textContent.endsWith('/ '+code)||el('drc').textContent!=='0 项'||
+        el('rats').textContent!=='0 条'||el('logical').textContent!=='一致'||
+        document.querySelectorAll('svg line').length!==uartRecord.stages[i].routes.length)throw Error('stage '+i);
+      el('cut').click();
+      if(el('drc').textContent!=='未运行'||el('rats').textContent!=='未测量'||
+        !el('result').textContent.endsWith('/ 5')||!el('connected').textContent.startsWith('1 / 2')||
+        el('proof').textContent.includes('boardSHA256'))throw Error('cut '+i);
+      el('cut').click();
+      if(!el('result').textContent.endsWith('/ '+code))throw Error('restore '+i);
+      el('cut').click();
+    }
+    if(document.documentElement.scrollWidth>window.innerWidth+1)throw Error('overflow');
+    document.body.dataset.uartSmoke='passed';
+    """
+    target=d/'uart.html'
+    for width in [375,1100]:
+        if width==375:
+            (d/'evidence').mkdir()
+            for filename in ['uart.js','uart-model.js','evidence/UART-loop.js']:
+                shutil.copy(root/filename,d/filename)
+            (d/'uart-check.js').write_text(script,encoding='utf8')
+            target.write_text((root/'uart.html').read_text(encoding='utf8').replace('</body>',
+                '<script src="uart-check.js"></script></body>'),encoding='utf8')
+        else:
+            target=d/'uart-single.html'
+            subprocess.run(['node',str(root/'make-uart.js'),str(target)],check=True)
+            digest=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+            standalone=target.read_text(encoding='utf8').replace("script-src ","script-src 'sha256-"+digest+"' ",1)
+            target.write_bytes(standalone.replace('</body>','<script>'+script+'</script></body>').encode())
+        result=subprocess.run([browser,'--headless','--no-first-run','--disable-background-networking',
+            '--disable-extensions','--disable-gpu','--user-data-dir='+str(d/('uart-profile-'+str(width))),
+            '--window-size='+str(width)+',900','--dump-dom',target.as_uri()],capture_output=True,timeout=45,check=True)
+        if b'data-uart-smoke="passed"' not in result.stdout:
+            print(result.stderr[-500:],result.stdout[-650:])
+            sys.exit(1)
+    print('UART passed: four stages, cut, restore, invalidation and offline bundle.')
