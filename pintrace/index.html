@@ -33,12 +33,37 @@ code{font:bold 15px Consolas,monospace;background:#edf2ed;border-radius:4px;padd
 .edge span{color:#49665f;overflow-wrap:anywhere;white-space:pre-wrap}
 footer{font-size:13px;color:#526764;margin:22px 0}button:disabled{opacity:.45;cursor:auto}
 @media(max-width:660px){.inputs,.pair{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.tabs button{padding:7px 9px;font-size:14px}nav span{font-size:11px}.status b{font-size:17px}.upload{padding:5px}}
+main{padding:18px 0 38px}nav{padding:13px 0}.intro h1{font-size:clamp(24px,3vw,32px)}
+#config{border-color:#185e54;color:#14574d;font-weight:bold}.tabs{margin:10px 0 14px}.tabs button{font-size:14px;padding:6px 13px}
+.status{padding:12px 18px;margin:12px 0;border-radius:10px}.status p{font-size:13px;margin:3px 0 0}.status b{font-size:18px}
+.status.blocked{background:#fff2e7;border:1px solid #ecc7a6}.blocked b{color:#983314}.blocked p{color:#774f40}
+.inspector{display:grid;grid-template-columns:minmax(0,1fr) 306px;background:white;border:1px solid #d3dbd0;border-radius:14px;overflow:hidden}
+.stage{position:relative;min-height:402px;background:radial-gradient(#21504c .8px,transparent 1px) 0 0/16px 16px,#092827;min-width:0}
+.board{display:block;position:absolute;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.toolbar,.insight-header,.netpath{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.toolbar{position:absolute;inset:13px 13px auto;pointer-events:none}.versions{display:flex;gap:4px;pointer-events:auto}
+.toolbar button,.pins button{font-size:13px;padding:4px 9px;border-radius:6px}
+.toolbar button{color:#e4f4ea;background:#163f39;border:1px solid #447167}.toolbar button:hover{background:#2d675a}
+.toolbar button[aria-pressed=true]{background:#c2eb9a;color:#122c27}
+.legend{position:absolute;bottom:9px;left:13px;right:6px;font-size:11px;color:#c4dcd1;pointer-events:none}
+.legend .front{color:#deb575}.legend .back{color:#8acdee}.legend .flag{color:#ff9f7e}
+.insight{padding:19px;min-width:0;overflow-wrap:anywhere}.insight-header b{font-size:17px}.insight-header span{font-size:12px;color:#a04324}
+.finder{font:14px Consolas,monospace;width:100%;margin:13px 0 8px;border:1px solid #bfcfc4;border-radius:6px;padding:9px}
+.pins{display:flex;gap:5px;flex-wrap:wrap;max-height:72px;overflow:auto}
+.details{border-top:1px solid #e3e8df;padding-top:12px;margin:14px 0;max-height:245px;overflow:auto}
+.details p,.coverage{font-size:13px}.coverage{border-top:1px solid #e3e8df;color:#546963;padding-top:10px}
+.netpath{background:#f0f4ed;justify-content:flex-start;padding:10px;font:14px Consolas,monospace;margin:9px 0;border-radius:6px}
+.netpath b{min-width:0}.netpath span{margin:0 4px}.alert{color:#a73b15}.meta{margin:12px 2px}
+.inputs{margin-top:8px}#setup{padding-bottom:3px}
+@media(max-width:800px){.inspector{grid-template-columns:minmax(0,1fr)}.stage{min-height:340px}.toolbar button{padding:4px 7px}.insight{padding:15px}.legend{font-size:10px}.toolbar{inset:9px 8px auto}.intro{gap:3px}.tabs button{padding:5px 8px}.intro h1{font-size:23px}.status p{overflow-wrap:anywhere}.rules .pair{grid-template-columns:1fr}}
+@media(max-width:660px){#cases{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px}#cases>*{white-space:nowrap}#banner{padding:9px 12px;gap:5px}#banner #save{padding:5px 9px;font-size:13px}.intro h1{font-size:20px}#config{padding:6px 10px;font-size:13px}.legend span:last-child{display:none}#desc{font-size:12px}.stage{min-height:290px}}
 </style>
-<header><nav><strong><i>⌁</i> PinTrace</strong><span>EPCB2 + PROTEL2 / 本机离线分析</span></nav></header>
+<header><nav><strong><i>⌁</i> PinTrace</strong><span>EPCB2　/　PROTEL2　　● 离线复核</span></nav></header>
 <main>
-<h1>改板后，哪些引脚换了连接？</h1>
-<p>选择嘉立创工程 pcb 目录里的 .epcb2 板文件，或导出的 Protel2 网表。仅在本机比较焊盘和引脚的网络归属。</p>
-<div class="tabs" id="cases"><b>演示</b><button data-case="mixed">新增测试点 + 误换线</button><button data-case="planned">仅新增测试点</button><button data-case="swap">串口对调</button><button data-case="merged">电源网合并</button><button data-case="renamed">仅改名</button><button data-case="base">无变化</button></div>
+<div class="line intro"><h1>改板后，哪些引脚换了连接？</h1><button id="config" aria-expanded="false">导入工程 / 配置保护</button></div>
+<div class="tabs" id="cases"><b>演示</b><button data-case="board">焊盘与走线</button><button data-case="mixed">测试点 + 误换线</button><button data-case="planned">按计划新增</button><button data-case="swap">串口对调</button><button data-case="merged">电源网合并</button><button data-case="renamed">仅改名</button><button data-case="base">无变化</button></div>
+<section id="setup" hidden>
+<p>选择嘉立创工程 pcb 目录里的 .epcb2 板文件，或导出的 Protel2 网表。文件只在本机处理。</p>
 <div class="inputs">
 <section class="uploadbox"><div class="line"><b>01　基准版</b><label class="upload">打开文件<input type="file" aria-label="打开基准版"></label></div><details><summary>模拟数据</summary><textarea spellcheck="false" aria-label="基准网表"></textarea></details></section>
 <section class="uploadbox"><div class="line"><b>02　新版</b><label class="upload">打开文件<input type="file" aria-label="打开新版"></label></div><details><summary>模拟数据</summary><textarea spellcheck="false" aria-label="新版网表"></textarea></details></section>
@@ -50,8 +75,9 @@ footer{font-size:13px;color:#526764;margin:22px 0}button:disabled{opacity:.45;cu
 </div>
 <p>以基准版为准，保护网络名称和同网引脚。多个条件用逗号隔开，两栏留空可只看差异。</p>
 </section>
+</section>
 <div class="line status" id="banner" aria-live="polite"><div><b id="summary"></b><p id="desc"></p></div><button id="save" disabled>导出 JSON ↓</button></div>
 <div id="report"></div>
 <footer>仅比较显式连接。位号重排、器件替换和网络改名均需结合原理图复核。结果不能替代 DRC 或电气安全检查。<br>PinTrace　/　技术验证版　·　演示网表为手写样例</footer>
 </main>
-<script src="pcb.js"></script><script src="engine.js"></script><script src="samples.js"></script><script src="ui.js"></script></html>
+<script src="pcb.js"></script><script src="engine.js"></script><script src="samples.js"></script><script src="lab.js"></script><script src="board.js"></script><script src="ui.js"></script></html>

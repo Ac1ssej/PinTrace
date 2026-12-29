@@ -129,11 +129,27 @@ const PinTrace = (() => {
     const status=changed?'changed':renames.length?'renamed':'same';
     const diff={status,inputs:[a.stats,b.stats],oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
       splits,merges,added,removed,renames,moved};
-    return (options={})=>({...diff,guard:inspect(a,b,options)});
+    const changes=new Set([...moved,...added,...removed].map(x=>x.pin));
+    const evidence=[a,b].map(({layout,stats})=>{
+      if(!layout)return null;
+      return {located:layout.points.length,total:stats.padRecords,
+        matchedCentres:layout.points.filter(p=>p.near.length).length,
+        conflicts:layout.conflicts,
+        changedPads:layout.points.filter(p=>changes.has(p.pin))};
+    });
+    const run=(options={})=>({...diff,evidence,guard:inspect(a,b,options)});
+    // Keep heavy layout data outside JSON. Only a small evidence set is exported.
+    run.layouts=[a.layout,b.layout];
+    run.nets=[a.pins,b.pins];
+    return run;
   }
   function compare(oldText,newText,options) {
     return prepare(oldText,newText)(options);
   }
-  return {compare,prepare};
+  function exitCode(report){
+    if(report.evidence[1]?.conflicts.length)return 5;
+    return report.guard?(report.guard.passed?0:4):{same:0,changed:1,renamed:3}[report.status];
+  }
+  return {compare,prepare,exitCode};
 })();
 if (typeof module!=='undefined') module.exports=PinTrace;

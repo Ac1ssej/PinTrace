@@ -4,7 +4,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {compare}=require('./engine');
+const {compare,exitCode}=require('./engine');
 const capture=require('./capture');
 
 function invoke(binary,...args){
@@ -70,6 +70,6 @@ if(require.main===module){
   try{
     const result=run(...process.argv.slice(2,8));
     console.log(JSON.stringify(result,null,2));
-    process.exitCode=result.guard?(result.guard.passed?0:4):{same:0,changed:1,renamed:3}[result.status];
+    process.exitCode=exitCode(result);
   }catch(e){console.error(e.message);process.exitCode=2;}
 }

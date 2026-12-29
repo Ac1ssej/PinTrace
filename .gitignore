@@ -1,5 +1,11 @@
 /.local-check/
 /PinTrace-demo.zip
+/PinTrace-demo.mp4
+/PinTrace-RA6E2.html
+/PinTrace-evidence.json
+/PinTrace-*.bundle
+/pintrace/*.net
+/pintrace/*.epcb2
 /参赛准备.md
 /pintrace/before.net
 /pintrace/after.net

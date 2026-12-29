@@ -8,12 +8,23 @@ browser = sys.argv[1] if len(sys.argv)>1 else os.path.join(
     os.environ.get('PROGRAMFILES', ''), 'Google', 'Chrome', 'Application', 'chrome.exe')
 with TemporaryDirectory() as work:
     d = Path(work)
-    for n in ('pcb.js','engine.js','samples.js','ui.js'):
+    for n in ('pcb.js','engine.js','samples.js','lab.js','board.js','ui.js'):
         shutil.copy(root / n,d / n)
     html = (root/'index.html').read_text(encoding='utf8')
     (d/'smoke.html').write_text(html.replace('</html>', '<script src="smoke.js"></script></html>'), encoding='utf8')
     (d/'smoke.js').write_text("""
     const check=(ok,tag)=>{ if(!ok) throw Error(tag) };
+    check(last.evidence[1].conflicts.length===2 && document.querySelector('canvas').width>100,'board');
+    const find=document.querySelector('.finder');
+    find.value='J1-4';
+    find.dispatchEvent(new Event('input'));
+    document.querySelector('.pins button').click();
+    check(document.querySelector('.details strong').textContent==='J1-4','select');
+    document.querySelector('.versions button').click();
+    check(document.querySelector('.insight-header span').textContent.startsWith('0'),'baseline');
+    byId('config').click();
+    check(!byId('setup').hidden,'open setup');
+    document.querySelector('[data-case=mixed]').click();
     check(document.body.innerText.includes('J1-3') && last.moved.length===2,'swap');
     check(!last.guard.passed && last.guard.accepted.length===1 && document.querySelector('.priority'),'block mixed');
     document.querySelector('[data-case=planned]').click();

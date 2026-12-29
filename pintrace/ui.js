@@ -8,7 +8,13 @@ const rules=[byId('protect'),byId('allow')];
 let fromDemo=true;
 const source=['demo','demo'];
 const version=[0,0];
-let last,review;
+let last,review,dispose;
+byId('config').onclick=()=>{
+  const setup=byId('setup');
+  setup.hidden=!setup.hidden;
+  byId('config').setAttribute('aria-expanded',String(!setup.hidden));
+  byId('config').textContent=setup.hidden?'导入工程 / 配置保护':'收起设置 ↑';
+};
 function element(parent,tag,text,cls){
   const el=document.createElement(tag);
   if (cls) el.className=cls;
@@ -19,6 +25,7 @@ function element(parent,tag,text,cls){
 function render(rulesOnly=false){
   if(!rulesOnly)review=null;
   const root=byId('report');
+  dispose?.();dispose=null;
   root.replaceChildren();
   last=null;
   byId('save').disabled=true;
@@ -42,6 +49,16 @@ function render(rulesOnly=false){
       },'priority');
       section('符合计划的新增连接',g.accepted,x=>[x.pin,'接入 '+x.net],'ok');
     }
+    const conflicts=r.evidence[1]?.conflicts||[];
+    if(conflicts.length){
+      const state=byId('summary').textContent;
+      byId('summary').textContent='发现 '+conflicts.length+' 处焊盘与走线端点网名冲突';
+      byId('desc').textContent=state+'　/　'+byId('desc').textContent;
+      byId('banner').className='line status blocked';
+    }
+    if(source.every(s=>s==='demo'))byId('desc').textContent=(buttons.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.case==='board'&&globalThis.realBoard?'公开工程副本 · 人为换线':'模拟输入')+'　/　'+byId('desc').textContent;
+    dispose=showBoard(root,review,r);
+    if(root.querySelector('.inspector'))root.prepend(root.querySelector('.inspector'));
     element(root,'p',r.inputs.map((x,i)=>(i?'新版':'基准版')+' · '+(x.format==='epcb2'?
       x.components+' 个器件，'+x.padRecords+' 条焊盘记录，'+x.unconnected.length+' 个空网络引脚':'Protel2')).join('　/　'),'meta');
     const stats=element(root,'div',undefined,'stats');
@@ -70,6 +87,7 @@ function render(rulesOnly=false){
     last=r;
     byId('save').disabled=false;
   } catch(e) {
+    dispose?.();dispose=null;root.replaceChildren();
     byId('banner').className='line status error';
     byId('summary').textContent='暂不能比较';
     byId('desc').textContent=e.message;
@@ -80,7 +98,7 @@ function select(key){buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.d
 for(const btn of buttons) btn.onclick=()=>{
   const key=btn.dataset.case;
   fromDemo=true;
-  rules[0].value=key==='renamed'?'':'J1';
+  rules[0].value=key==='renamed'?'':key==='board'&&globalThis.realBoard?'USB1':'J1';
   rules[1].value=['mixed','planned'].includes(key)?'TP1-1=TX':'';
   select(key);
   fields.forEach((f,i)=>{
@@ -88,8 +106,8 @@ for(const btn of buttons) btn.onclick=()=>{
     source[i]='demo';
     uploads[i].value='';
     const name=i?key:'base';
-    f.value=samples[name];
-    titles[i].textContent='模拟数据 · '+name+'.net　查看或编辑';
+    f.value=key==='board'?(globalThis.realBoard?.[i]??teachingBoard(i===1)):samples[name];
+    titles[i].textContent=key==='board'?(globalThis.realBoard?'RA6E2 · '+(i?'测试副本':'原始 PCB1'):'教学板 · 内置模拟数据'):'模拟数据 · '+name+'.net　查看或编辑';
   });
   render();
 };
