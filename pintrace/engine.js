@@ -54,7 +54,57 @@ const PinTrace = (() => {
     }
     return result;
   }
-  function compare(oldText,newText) {
+  // Protect the entire peer set as well as the net name. A swapped peer
+  // matters even when the connector itself still carries the old name.
+  function inspect(a,b,options) {
+    const tokens=s=>[...new Set((s||'').split(/[\s,，]+/).filter(Boolean))];
+    const protect=tokens(options.protect), allow=tokens(options.allow);
+    if(!protect.length && !allow.length){
+      if(options.protect?.trim() || options.allow?.trim())throw Error('请输入有效的保护目标');
+      return null;
+    }
+    const byRef=new Map(),locked=new Set(),nets=new Map(),nc=[];
+    for(const p of [...a.pins.keys(),...a.unconnected]){
+      const ref=p.split('-')[0];
+      if(!byRef.has(ref))byRef.set(ref,[]);
+      byRef.get(ref).push(p);
+    }
+    for(const key of protect){
+      const list=byRef.get(key) || (a.pins.has(key)||a.unconnected.has(key)?[key]:[]);
+      if(!list.length)throw Error('基准版找不到保护目标 '+key);
+      for(const p of list)locked.add(p);
+    }
+    for(const p of [...locked].sort()){
+      if(a.unconnected.has(p)){nc.push(p);continue;}
+      const net=a.pins.get(p);
+      if(!nets.has(net))nets.set(net,[]);
+      nets.get(net).push(p);
+    }
+    const exemptions=new Map();
+    for(const spec of allow){
+      const match=/^([A-Za-z0-9_.$]+-[A-Za-z0-9_.$]+)=(.+)$/.exec(spec);
+      if(!match || !nets.has(match[2]))throw Error('请指定受保护网络的新增引脚，如 TP1-1=TX。请检查 '+spec);
+      const [,p,n]=match;
+      if(a.pins.has(p)||a.unconnected.has(p)||exemptions.has(p))throw Error('只允许声明一次全新引脚 '+p);
+      exemptions.set(p,n);
+    }
+    const violations=[],accepted=[];
+    for(const [net,anchors] of nets){
+      const lost=a.nets.get(net).filter(p=>b.pins.get(p)!==net);
+      const unexpected=[];
+      for(const p of b.nets.get(net)||[]){
+        if(a.pins.get(p)===net)continue;
+        if(exemptions.get(p)===net)accepted.push({pin:p,net});
+        else unexpected.push(p);
+      }
+      if(lost.length || unexpected.length)violations.push({net,anchors,lost,unexpected});
+    }
+    for(const p of nc){
+      if(!b.unconnected.has(p))violations.push({net:null,anchors:[p],now:b.pins.get(p)??null});
+    }
+    return {protect,allow,count:locked.size,accepted,violations,passed:violations.length===0};
+  }
+  function prepare(oldText,newText) {
     const a=parse(oldText,'基准版'), b=parse(newText,'新版');
     const splits=project(a,b), merges=project(b,a);
     const missing=(x,y)=>[...x.pins.keys()].filter(p=>!y.pins.has(p)).sort(order)
@@ -76,9 +126,13 @@ const PinTrace = (() => {
     }
     const changed=!!(splits.length || merges.length || added.length || removed.length);
     const status=changed?'changed':renames.length?'renamed':'same';
-    return {status,inputs:[a.stats,b.stats],oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
+    const diff={status,inputs:[a.stats,b.stats],oldNets:a.nets.size,newNets:b.nets.size,oldPins:a.pins.size,newPins:b.pins.size,
       splits,merges,added,removed,renames,moved};
+    return (options={})=>({...diff,guard:inspect(a,b,options)});
   }
-  return {compare};
+  function compare(oldText,newText,options) {
+    return prepare(oldText,newText)(options);
+  }
+  return {compare,prepare};
 })();
 if (typeof module!=='undefined') module.exports=PinTrace;

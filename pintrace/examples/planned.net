@@ -1,0 +1,28 @@
+[
+J1
+HDR-1x4
+UART
+]
+(
+GND
+J1-1
+U1-4 MCU-4 Power
+C1-2 C-2 Passive
+)
+(
+3V3
+J1-2
+C1-1
+U1-1
+)
+(
+TX
+TP1-1
+J1-3
+U1-2
+)
+(
+RX
+J1-4
+U1-3
+)

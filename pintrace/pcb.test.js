@@ -20,6 +20,8 @@ test('mixed inputs, NC, embedded library and duplicate physical pads',()=>{
 test('detect a change from NC to a named net',()=>{
   const r=compare(board,board.replace('"padNet":""','"padNet":"D+"'));
   assert.deepEqual(r.added,[{pin:'J1-2',net:'D+'}]);
+  const g=compare(board,board.replace('"padNet":""','"padNet":"D+"'),{protect:'J1-2'}).guard;
+  assert.deepEqual(g.violations,[{anchors:['J1-2'],net:null,now:'D+'}]);
 });
 test('reject duplicate logical pin with contradictory mappings',()=>{
   assert.throws(()=>compare(board+'\n'+pad('e','1','VCC'),net),/不同网络/);

@@ -15,6 +15,16 @@ with TemporaryDirectory() as work:
     (d/'smoke.js').write_text("""
     const check=(ok,tag)=>{ if(!ok) throw Error(tag) };
     check(document.body.innerText.includes('J1-3') && last.moved.length===2,'swap');
+    check(!last.guard.passed && last.guard.accepted.length===1 && document.querySelector('.priority'),'block mixed');
+    document.querySelector('[data-case=planned]').click();
+    check(last.guard.passed && last.status==='changed' && !document.querySelector('.priority'),'only planned');
+    const original=review;
+    byId('allow').value='';
+    byId('allow').dispatchEvent(new Event('input'));
+    check(!last.guard.passed && review===original,'rule refresh');
+    byId('protect').value='bad';
+    byId('protect').dispatchEvent(new Event('input'));
+    check(!last && byId('save').disabled,'invalid rule');
     for(const [key,status] of [['merged','changed'],['renamed','renamed'],['base','same']]){
       document.querySelector('[data-case='+key+']').click();
       check(last.status===status,key);
