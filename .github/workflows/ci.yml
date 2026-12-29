@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run PinTrace deterministic unit & MCP test suite
+        run: node --test pintrace/tests.js pintrace/*.test.js
+      - name: Verify CLI subcommands (diff, intent, trace, freeze, verify, mcp --config)
+        run: |
+          node pintrace/cli.js pintrace/examples/base.net pintrace/examples/planned.net --protect J1 --allow TP1-1=TX > /dev/null
+          node pintrace/cli.js intent "保护 J1，允许新增 TP1-1=TX，要求物理铜连通" > /dev/null
+          node pintrace/cli.js trace pintrace/examples/base.net --target J1 > /dev/null
+          node pintrace/cli.js freeze pintrace/examples/base.net --target J1 --out /tmp/pt-ci.contract.json > /dev/null
+          node pintrace/cli.js verify /tmp/pt-ci.contract.json pintrace/examples/base.net > /dev/null
+          node pintrace/cli.js mcp --config > /dev/null
