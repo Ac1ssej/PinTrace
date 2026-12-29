@@ -1,0 +1,38 @@
+[
+  {
+    "name": "power",
+    "intent": "保护网络 +5V",
+    "reason": "PEER_SET_CHANGED",
+    "detail": "+5V",
+    "before": "(\n+5V\nJ1-1\nU1-1\n)\n(\n5V\nJ2-1\nU2-1\n)\n(\nGND\nJ1-2\nU1-2\n)\n",
+    "after": "(\n+5V\nJ1-1\n)\n(\n5V\nJ2-1\nU2-1\n)\n(\nGND\nJ1-2\nU1-2\nU1-1\n)\n",
+    "control": "(\n+5V\nJ1-1\nU1-1\n)\n(\n5V\nJ2-1\nU2-1\n)\n(\nGND\nJ1-2\nU1-2\n)\n"
+  },
+  {
+    "name": "reverse",
+    "intent": "保护 J1，追踪链路",
+    "reason": "SIGNAL_CHAIN_RETARGETED",
+    "detail": "D1-2 → D1-1",
+    "before": "(\nIN\nJ1-1\nR1-1\n)\n(\nMID\nR1-2\nD1-1\n)\n(\nOUT\nD1-2\nU1-1\n)\n",
+    "after": "(\nIN\nJ1-1\nR1-1\n)\n(\nMID\nR1-2\nD1-2\n)\n(\nOUT\nD1-1\nU1-1\n)\n",
+    "control": "(\nIN\nJ1-1\nR1-1\n)\n(\nMID\nR1-2\nD1-1\n)\n(\nOUT\nD1-2\nU1-1\n)\n"
+  },
+  {
+    "name": "remove",
+    "intent": "保护 J1，允许移除 J1-3",
+    "reason": "PEER_SET_CHANGED",
+    "detail": "U2-3",
+    "before": "(\nTX\nJ1-3\nU1-2\n)\n(\nRX\nJ1-4\nU1-3\n)\n",
+    "after": "(\nTX\nU2-3\nU1-7\n)\n(\nRX\nJ1-4\nU1-3\n)\n",
+    "control": "(\nTX\nU1-2\n)\n(\nRX\nJ1-4\nU1-3\n)\n"
+  },
+  {
+    "name": "testpoint",
+    "intent": "保护 J1-3，允许在 TX 上新增 TP1-1",
+    "reason": "ADDITION_WRONG_NET",
+    "detail": "实际为 RX",
+    "before": "(\nTX\nJ1-3\nU1-2\n)\n(\nRX\nJ1-4\nU1-3\n)\n",
+    "after": "(\nTX\nJ1-3\nU1-2\n)\n(\nRX\nJ1-4\nU1-3\nTP1-1\n)\n",
+    "control": "(\nTX\nJ1-3\nU1-2\nTP1-1\n)\n(\nRX\nJ1-4\nU1-3\n)\n"
+  }
+]

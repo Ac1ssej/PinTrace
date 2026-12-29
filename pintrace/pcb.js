@@ -130,7 +130,7 @@ function locatePads(pads, components, attrs, devices, library, tracks, outline, 
   // Merge centre conflicts + physical pad-body conflicts (deduplicated by pad point)
   const conflictMap = new Map();
   for (const p of points) {
-    if (p.net && p.near.some(end => end.net !== p.net)) conflictMap.set(p, p);
+    if (p.near.some(end => end.net && end.net !== p.net)) conflictMap.set(p, p);
   }
   if (copper) {
     for (const c of copper.conflicts) {

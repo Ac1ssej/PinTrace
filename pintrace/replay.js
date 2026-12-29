@@ -97,6 +97,34 @@ assert.equal(verSwap.swaps.length, 1);
 assert.deepEqual(verSwap.swaps[0].pins, ['USB1-5', 'USB1-6']);
 console.log('RA6E2 connector contract caught swap: USB1-5 <-> USB1-6');
 
+// Independent review cases. Keep the PAD_NET assignments untouched.
+{
+  const append=(type,body)=>ra+'\n'+JSON.stringify({type,ticket:14880,id:'e99999'})+'||'+JSON.stringify(body)+'|';
+  const usb='保护 USB1，要求物理铜连通';
+  const onlyNC='保护 USB1-3，要求物理铜连通';
+  const power=endY=>append('LINE',{netName:'+5V',layerId:1,width:8,startX:4329.2295,startY:-2555.515,endX:4329.2295,endY});
+  assert.equal(exitCode(compare(ra,ra,{intent:onlyNC})),3);
+  assert.equal(exitCode(compare(ra,power(-2566),{intent:usb})),0);
+  for(const intent of [usb,onlyNC]) {
+    const r=compare(ra,power(-2581.105),{intent});
+    assert.equal(r.status,'same');
+    assert.equal(exitCode(r),5);
+    assert.ok(r.verification.violations.some(v=>v.pin==='USB1-3'&&v.copperNets?.includes('+5V')&&v.layer===1));
+    assert.ok(r.verification.violations.some(v=>v.lines?.includes(5921)));
+  }
+  const fill=y=>append('FILL',{netName:'GND',layerId:2,fillStyle:'SOLID',width:0.2,
+    path:[[5645,-2405,'L',5655,-2405,5655,y,5645,y,5645,-2405]]});
+  const options={intent:require('./live-loop').intent};
+  assert.equal(exitCode(compare(ra,fill(-2420),options)),0);
+  for(const board of [fill(-2438),append('LINE',{netName:'GND',layerId:2,width:10,
+    startX:5650,startY:-2405,endX:5650,endY:-2438})]) {
+    const r=compare(ra,board,options);
+    assert.equal(exitCode(r),5);
+    assert.ok(r.verification.violations.some(v=>v.layer===2&&v.nets?.includes('GND')&&v.nets.includes('SWCLK')));
+  }
+  console.log('RA6E2: USB1-3 +5V intrusion, SWCLK × GND FILL/LINE and non-contact controls verified');
+}
+
 // Injected physical trace break on P815_USB_DM (netlist stays 100% identical!)
 const brokenTrace = ra.split('\n').filter(l => !(l.includes('"type":"LINE"') && l.includes('"id":"e6466"') && l.includes('"netName":"P815_USB_DM"'))).join('\n');
 assert.equal(ra.split('\n').length - brokenTrace.split('\n').length, 1);
@@ -119,11 +147,20 @@ assert.equal(r.guard.passed, false);
 assert.equal(r.evidence[0].located, 6529);
 assert.equal(r.evidence[0].copper.summary.connectedNets, 1046);
 assert.equal(r.evidence[0].copper.summary.openNets, 0);
-assert.equal(r.evidence[0].copper.summary.foreignShorts, 0);
-assert.equal(r.evidence[0].conflicts.length, 0);
-assert.deepEqual(r.evidence[1].conflicts.map(p => [p.pin, p.x, p.y]), [['Q135-1', 10377.9404, -14960.706]]);
-assert.equal(r.evidence[0].copper.counts.copperTouchedPads, 5709);
-console.log('H610 (6L): 1046/1046 nets CONNECTED, 5709/5709 pads copper-covered, no baseline alerts, injected Q135-1 detected');
+const baselinePins=[26,27,29,30,39,40,45,46,51,52,57,58,62,63,65,66].map(n=>'PR'+n+'-3');
+for (const [i,e] of r.evidence.entries()) {
+  assert.deepEqual(e.conflicts.map(p=>p.pin).sort(),i ? [...baselinePins,'Q135-1'] : baselinePins);
+  assert.deepEqual(e.conflicts.filter(p=>!p.net).map(p=>p.pin).sort(),baselinePins);
+  assert.deepEqual(e.conflicts.filter(p=>p.possibleNetTie).map(p=>p.pin).sort(),baselinePins);
+}
+const contacts=r.evidence[0].copper.shorts;
+assert.equal(contacts.length,34);
+assert.deepEqual(contacts.filter(s=>s.kinds.includes('line')).map(s=>s.lines).sort(),[[113886,72941],[113894,72937]]);
+assert.equal(contacts.filter(s=>s.kinds.every(k=>k.startsWith('pad:'))).length,32);
+const q135=r.evidence[1].conflicts.find(p=>p.pin==='Q135-1');
+assert.deepEqual([q135.x,q135.y],[10377.9404,-14960.706]);
+assert.equal(r.evidence[0].copper.counts.copperTouchedPads, 5725);
+console.log('H610 (6L): 1046/1046 connected, 16 possible net ties (32 pad contacts + 2 line contacts), additional Q135-1 detected');
 
 // 3. X86-PC 4-Layer CRDT Motherboard (38 MB, 16,076 CRDT tombstones — now natively parsed!)
 const x86 = parse(read('PCB.epcb2'), 'X86-PC');

@@ -81,8 +81,23 @@ with TemporaryDirectory() as work:
       const m=document.querySelector('main');
       check(m.scrollWidth<=m.clientWidth+1,'overflow');
     }
+    for (const f of __REVIEW_CASES__){
+      for (const [key,code] of [['after',4],['control',0]]){
+        fields[0].value=f.before;
+        fields[1].value=f[key];
+        fields[1].dispatchEvent(new Event('input'));
+        byId('intentInput').value=f.intent;
+        byId('compileIntentBtn').click();
+        byId('applyIntent').click();
+        check(last && PinTrace.exitCode(last)===code,f.name+key);
+        if(code){
+          check(last.verification.violations.some(v=>v.code===f.reason),f.name+' code');
+          check(document.body.innerText.includes(f.detail),f.name+' evidence');
+        }
+      }
+    }
     document.body.dataset.smoke='passed';
-    """, encoding='utf8')
+    """.replace('__REVIEW_CASES__',(root/'examples/review.json').read_text(encoding='utf8')), encoding='utf8')
     url = (d/'smoke.html').as_uri()
     result = subprocess.run([browser,'--headless','--no-first-run','--disable-background-networking',
         '--disable-extensions','--disable-gpu','--user-data-dir='+str(d/'profile'),

@@ -65,6 +65,10 @@ node pintrace/cli.js diff pintrace/examples/base.net pintrace/examples/renamed.n
 
 依次预期为计划新增通过、混入换线失败、指定改名通过。契约模式核对同网成员、引脚网名、串联路径和终点。受限句式也支持 `允许移除 U1-2`、`protect J1; allow add TP1-1=TX; require copper`。不要把 `--intent` 和手填保护目标、允许项混用。若直接用 `freeze --target USB1 --require-copper`，验证时需提供有布线的板文件。手填 `diff --protect` 只比较直接连接和物理差异。
 
+- 网名按原始正负号匹配。`保护网络 +5V` 与 `保护网络 5V` 分别锁定对应的网络，多个目标用逗号或空格分隔。名称同时匹配位号、脚号与网名时请改用无歧义的引脚。
+- 允许新增的测试点可以缺席，出现时必须接入授权的网络。允许移除一个脚仍会检查原网络的其他成员。追踪串联器件时逐跳核对入脚、出脚和网络，即使终点没变也能报告中间二极管引脚互换。
+- **升级已有契约**。旧版可能丢掉网名中的正负号，或缺少中间器件脚号。若验证返回 2 并要求重新冻结，请核对原始意图，在改前基准上生成新的契约文件，保留旧件。不要用候选版重新定义基准。
+
 ### MCP 与 Agent Skill
 
 ```powershell
@@ -78,6 +82,7 @@ node pintrace/mcp.js --config
 ```powershell
 python pintrace/fetch-examples.py
 node pintrace/replay.js .local-check
+node pintrace/local-cuts.js .local-check
 node pintrace/cli.js inspect .local-check/PCB1.epcb2
 node pintrace/experiment.js .local-check
 node pintrace/make-demo.js .local-check/PCB1.epcb2 RA6E2-review.html
@@ -142,6 +147,8 @@ node pintrace/agent-check.js
 | 焊盘坐标及走线网名复核 | replay.js | RA6E2 命中 USB1-5、USB1-6，H610 命中 Q135-1 |
 | 实机交叉核对 | project.js | 原理图导出与 PCB2 的已连接端点一致 |
 | 逐引脚变更测试 | experiment.js | 170 次引脚变更、41 次删线、25 次同步换线、30 次对照 |
+| 契约反例与合法对照 | node --test pintrace/review.test.js | 四组用例跨 CLI 与 MCP 复核，违规为 4，对照为 0 |
+| H610 局部断线与原地分段 | local-cuts.js | 两批各 15 个网络，新增断路分别为 15 和 0，保留原板 34 对接触提示 |
 | 历史记录回放 | X86-PC 样例 | 处理 16,076 条删除记录，列出仍待核查的几何告警 |
 
 退出码按命令区分。普通 diff 的 0、1、3 分别表示一致、连线变化、仅改名。带保护的 diff 和 verify 用 4 表示规则违例。契约验证和单板 inspect 用 3 表示铜证据不足。2 表示输入或运行失败。5 表示检测到物理异常，优先于逻辑差异。普通 diff 检查候选焊盘冲突和可比板之间的新增断路、短路，inspect 列出整板结果，契约验证默认检查整板焊盘冲突和疑似短路，开启实铜要求后再核对受保护网络的连通。纯网表 inspect 只报告逻辑统计。

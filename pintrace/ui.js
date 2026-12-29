@@ -63,21 +63,24 @@ function render(rulesOnly=false){
       byId('banner').className='line status '+({PASS:'same',FAIL:'blocked',INDETERMINATE:'unknown'}[v.verdict]);
       byId('summary').textContent=captions[v.verdict]+' · 已核对 '+v.summary.lockedPins+' 个引脚';
       byId('desc').textContent+='　/　'+r.intentSpec.humanSummary.join(' · ');
-      const path=(via,pin)=>[...via,pin].join(' → ');
+      const path=(c,pin)=>[...c.via,pin].join(' → ')+(c.steps?.length ?
+        '（'+c.steps.map(s=>s.from+' → '+s.entry+' → '+s.exit+' → '+s.to).join('，')+'）':'');
       const explain=x=>{
         if(x.code==='TRACE_TOO_NARROW')return [x.net,'第 '+x.line+' 行 · L'+x.layer+'　实测 '+x.actual+' mil，约定下限 '+x.minimum+' mil'];
-        if(x.broken)return [x.pin,'原路径 '+(x.broken.map(c=>path(c.via,c.to)).join('、')||'无')+
-          '　/　新路径 '+(x.retargeted.map(e=>path(e.via,e.pin)).join('、')||'无')];
+        if(x.code==='ADDITION_WRONG_NET')return [x.pin,'只允许接入 '+x.expected+'，实际为 '+(x.actual??'空网')];
+        if(x.broken)return [x.pin,'原路径 '+(x.broken.map(c=>path(c,c.to)).join('、')||'无')+
+          '　/　新路径 '+(x.retargeted.map(e=>path(e,e.pin)).join('、')||'无')];
         if(x.lost)return [x.pin,'缺少 '+(x.lost.join('、')||'无')+'　/　意外接入 '+(x.unexpected.join('、')||'无')];
         if(x.nets)return [x.nets.join(' × '),'疑似短路 · 层 '+x.layer+' · 行 '+x.lines.join('/')];
-        if(x.copperNets)return [x.pin,'焊盘 '+x.net+' · 实铜 '+x.copperNets.join('、')];
+        if(x.copperNets)return [x.pin,'焊盘 '+(x.net||'空网')+' · 实铜 '+x.copperNets.join('、')+(x.line?' · 行 '+x.line:'')];
         if(x.islandCount)return [x.net,'分为 '+x.islandCount+' 个孤岛'];
         return [x.pin||x.net,x.code+' · '+(x.expected??'未连接')+' → '+(x.actual??'未连接')];
       };
       section('契约检查发现的变化',v.violations,explain,'priority');
-      section('缺少物理连通证据',v.indeterminate,x=>[x.net||'实铜检查',
+      section('缺少物理连通证据',v.indeterminate,x=>[x.pin||x.net||'实铜检查',
         ({NO_WIDTH_EVIDENCE:'未找到可核对线宽的走线记录。',NO_BOARD_GEOMETRY:'网表不含板图，请提供已布线的 .epcb2 文件。',UNROUTED_BOARD:'未检测到布线记录。',
-          NO_MULTIPIN_EVIDENCE:'没有多引脚连通证据。',COPPER_INDETERMINATE:'焊盘未定位或缺少实际铺铜记录。'})[x.code]],'priority');
+          NO_CONNECTED_TARGET:'目标没有可核对连通性的网络。',NC_PAD_UNLOCATED:'无法定位空网焊盘。',
+          INCOMPLETE_TRACK:'走线数据不完整，行 '+x.line,NO_MULTIPIN_EVIDENCE:'没有多引脚连通证据。',COPPER_INDETERMINATE:'焊盘、走线或铺铜证据不完整。'})[x.code]],'priority');
       section('已接受的改动',v.accepted,x=>[x.pin,x.code+' · '+(x.to||x.net)],'ok');
     }else if(r.guard){
       const g=r.guard;
@@ -85,6 +88,7 @@ function render(rulesOnly=false){
       byId('summary').textContent=g.passed?'保护规则通过 · '+g.count+' 个引脚受保护':'保护规则未通过 · '+g.violations.length+' 项需复核';
       byId('desc').textContent+='　/　'+{changed:'全板连接有变化',same:'已连接引脚一致',renamed:'仅网络名称变化'}[r.status];
       section('保护范围内的意外变化',g.violations,x=>{
+        if(x.code==='ADDITION_WRONG_NET')return [x.pin,'只允许接入 '+x.net+'，实际为 '+(x.actual??'空网')];
         if(x.net===null)return [x.anchors[0],x.now?'原未连接，现接入 '+x.now:'新版未提供此未连接脚的信息'];
         return [x.net,[x.lost.length?'不再接入 '+x.lost.join('、'):'',x.unexpected.length?'意外接入 '+x.unexpected.join('、'):''].filter(Boolean).join('　/　')];
       },'priority');
@@ -98,7 +102,7 @@ function render(rulesOnly=false){
       const msgs=[];
       if(conflicts.length)msgs.push(conflicts.length+' 处焊盘实铜冲突');
       if(newOpens.length)msgs.push(newOpens.length+' 处新增物理断路');
-      if(newShorts.length)msgs.push(newShorts.length+' 处新增异网短路');
+      if(newShorts.length)msgs.push(newShorts.length+' 处新增疑似异网接触');
       byId('summary').textContent='发现 '+msgs.join(' · ');
       byId('desc').textContent=state+'　/　'+byId('desc').textContent;
       byId('banner').className='line status blocked';
@@ -119,7 +123,10 @@ function render(rulesOnly=false){
     }).join('　/　'),'meta');
     if(newOpens.length)section('新增断路 · 按铜连通分组',newOpens,x=>[x.net,
       x.islands.map((items,i)=>'第 '+(i+1)+' 组　'+items.map(p=>p.pin).join('、')).join('\n')],'priority');
-    if(newShorts.length)section('新版新增异网物理短路',newShorts,x=>[x.nets.join(' × '),'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+x.lines.join('/')],'priority');
+    if(newShorts.length)section('新版新增疑似异网接触',newShorts,x=>[x.nets.join(' × '),'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+x.lines.join('/')],'priority');
+    section('空网焊盘接触 · 需核对封装及设计意图',conflicts.filter(p=>!p.net),p=>[p.pin,
+      (p.possibleNetTie?'可能为封装内跨网桥接。':'')+p.copperHits.map(h=>
+        (h.pin||h.kind)+' · '+h.net+' · L'+h.layer+' · 行 '+h.line).join('，')],'priority');
     if(r.guard){
         const tr=ChainEngine.traceTargets(review.parsed[0],r.guard.protect);
         const nonTrivial=tr.chains.filter(c=>c.endpoints.length);

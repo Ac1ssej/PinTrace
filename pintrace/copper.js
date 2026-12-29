@@ -172,7 +172,7 @@ const CopperEngine = (() => {
     const y0 = ring.bbox[1], y1 = ring.bbox[3];
     const span = y1 - y0;
     if (span <= 1e-6) return null;
-    const buckets = Math.min(256, Math.max(32, Math.floor(n / 24)));
+    const buckets = Math.min(512, Math.max(32, Math.floor(n / 16)));
     const invH = buckets / span;
     const strips = Array.from({ length: buckets }, () => []);
     for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -248,12 +248,46 @@ const CopperEngine = (() => {
     return false;
   }
 
+  function buildIslandIndex(island) {
+    if (island._sidx !== undefined) return island._sidx;
+    const subs = island.subpaths, m = subs.length;
+    if (m <= 32) { island._sidx = null; return null; }
+    const y0 = island.bbox[1], y1 = island.bbox[3], span = y1 - y0;
+    if (span <= 1e-6) { island._sidx = null; return null; }
+    const buckets = Math.min(256, Math.max(32, Math.floor(m / 8)));
+    const invH = buckets / span;
+    const strips = Array.from({ length: buckets }, () => []);
+    const wide = [];
+    for (let i = 0; i < m; i++) {
+      const sb = subs[i].bbox;
+      const lo = Math.max(0, Math.min(buckets - 1, Math.floor((sb[1] - y0) * invH)));
+      const hi = Math.max(0, Math.min(buckets - 1, Math.floor((sb[3] - y0) * invH)));
+      if (hi - lo > 32) { wide.push(i); continue; }
+      for (let b = lo; b <= hi; b++) strips[b].push(i);
+    }
+    island._sidx = { y0, invH, buckets, strips, wide };
+    return island._sidx;
+  }
+
   function pointInIsland(px, py, island) {
     const bb = island.bbox;
     if (px < bb[0] - EPS || px > bb[2] + EPS || py < bb[1] - EPS || py > bb[3] + EPS) return false;
+    const subs = island.subpaths;
+    const sidx = buildIslandIndex(island);
     let parity = false;
-    for (let i = 0; i < island.subpaths.length; i++) {
-      if (pointInRing(px, py, island.subpaths[i])) parity = !parity;
+    if (sidx) {
+      for (let k = 0; k < sidx.wide.length; k++) {
+        if (pointInRing(px, py, subs[sidx.wide[k]])) parity = !parity;
+      }
+      const b = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((py - sidx.y0) * sidx.invH)));
+      const list = sidx.strips[b];
+      for (let k = 0; k < list.length; k++) {
+        if (pointInRing(px, py, subs[list[k]])) parity = !parity;
+      }
+      return parity;
+    }
+    for (let i = 0; i < subs.length; i++) {
+      if (pointInRing(px, py, subs[i])) parity = !parity;
     }
     return parity;
   }
@@ -263,8 +297,24 @@ const CopperEngine = (() => {
     if (px < bb[0] - tol || px > bb[2] + tol || py < bb[1] - tol || py > bb[3] + tol) return false;
     if (pointInIsland(px, py, island)) return true;
     if (tol <= 0) return false;
-    for (let i = 0; i < island.subpaths.length; i++) {
-      if (pointNearRingEdge(px, py, island.subpaths[i], tol)) return true;
+    const subs = island.subpaths;
+    const sidx = buildIslandIndex(island);
+    if (sidx) {
+      for (let k = 0; k < sidx.wide.length; k++) {
+        if (pointNearRingEdge(px, py, subs[sidx.wide[k]], tol)) return true;
+      }
+      const lo = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((py - tol - sidx.y0) * sidx.invH)));
+      const hi = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((py + tol - sidx.y0) * sidx.invH)));
+      for (let b = lo; b <= hi; b++) {
+        const list = sidx.strips[b];
+        for (let k = 0; k < list.length; k++) {
+          if (pointNearRingEdge(px, py, subs[list[k]], tol)) return true;
+        }
+      }
+      return false;
+    }
+    for (let i = 0; i < subs.length; i++) {
+      if (pointNearRingEdge(px, py, subs[i], tol)) return true;
     }
     return false;
   }
@@ -319,8 +369,24 @@ const CopperEngine = (() => {
     const sy0 = y1 < y2 ? y1 : y2, sy1 = y1 < y2 ? y2 : y1;
     if (sx1 + tol < bb[0] || sx0 - tol > bb[2] || sy1 + tol < bb[1] || sy0 - tol > bb[3]) return false;
     if (pointInIsland(x1, y1, island) || pointInIsland(x2, y2, island)) return true;
-    for (let i = 0; i < island.subpaths.length; i++) {
-      if (segNearRingEdge(x1, y1, x2, y2, island.subpaths[i], tol)) return true;
+    const subs = island.subpaths;
+    const sidx = buildIslandIndex(island);
+    if (sidx) {
+      for (let k = 0; k < sidx.wide.length; k++) {
+        if (segNearRingEdge(x1, y1, x2, y2, subs[sidx.wide[k]], tol)) return true;
+      }
+      const lo = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((sy0 - tol - sidx.y0) * sidx.invH)));
+      const hi = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((sy1 + tol - sidx.y0) * sidx.invH)));
+      for (let b = lo; b <= hi; b++) {
+        const list = sidx.strips[b];
+        for (let k = 0; k < list.length; k++) {
+          if (segNearRingEdge(x1, y1, x2, y2, subs[list[k]], tol)) return true;
+        }
+      }
+      return false;
+    }
+    for (let i = 0; i < subs.length; i++) {
+      if (segNearRingEdge(x1, y1, x2, y2, subs[i], tol)) return true;
     }
     return false;
   }
@@ -375,21 +441,43 @@ const CopperEngine = (() => {
     return false;
   }
 
+  function collectIslandSubpaths(island, ox0, oy0, ox1, oy1) {
+    const subs = island.subpaths, out = [];
+    const sidx = buildIslandIndex(island);
+    if (sidx) {
+      for (let k = 0; k < sidx.wide.length; k++) {
+        const sp = subs[sidx.wide[k]], sb = sp.bbox;
+        if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) out.push(sp);
+      }
+      const lo = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((oy0 - sidx.y0) * sidx.invH)));
+      const hi = Math.max(0, Math.min(sidx.buckets - 1, Math.floor((oy1 - sidx.y0) * sidx.invH)));
+      const seen = lo < hi ? new Set() : null;
+      for (let b = lo; b <= hi; b++) {
+        const list = sidx.strips[b];
+        for (let k = 0; k < list.length; k++) {
+          const idx = list[k];
+          if (seen) { if (seen.has(idx)) continue; seen.add(idx); }
+          const sp = subs[idx], sb = sp.bbox;
+          if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) out.push(sp);
+        }
+      }
+      return out;
+    }
+    for (let i = 0; i < subs.length; i++) {
+      const sp = subs[i], sb = sp.bbox;
+      if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) out.push(sp);
+    }
+    return out;
+  }
+
   function regionsTouch(regA, regB, tol = CONTACT_TOL) {
     const a = regA.bbox, b = regB.bbox;
     if (a[2] + tol < b[0] || b[2] + tol < a[0] || a[3] + tol < b[1] || b[3] + tol < a[1]) return false;
     const ox0 = Math.max(a[0], b[0]) - tol, oy0 = Math.max(a[1], b[1]) - tol;
     const ox1 = Math.min(a[2], b[2]) + tol, oy1 = Math.min(a[3], b[3]) + tol;
-    const subsA = [], subsB = [];
-    for (let i = 0; i < regA.subpaths.length; i++) {
-      const sp = regA.subpaths[i], sb = sp.bbox;
-      if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) subsA.push(sp);
-    }
+    const subsA = collectIslandSubpaths(regA, ox0, oy0, ox1, oy1);
     if (!subsA.length) return false;
-    for (let i = 0; i < regB.subpaths.length; i++) {
-      const sp = regB.subpaths[i], sb = sp.bbox;
-      if (!(sb[2] < ox0 || sb[0] > ox1 || sb[3] < oy0 || sb[1] > oy1)) subsB.push(sp);
-    }
+    const subsB = collectIslandSubpaths(regB, ox0, oy0, ox1, oy1);
     if (!subsB.length) return false;
 
     for (let i = 0; i < subsA.length; i++) {
@@ -412,6 +500,116 @@ const CopperEngine = (() => {
       }
     }
     return false;
+  }
+
+  function padCore(pad) {
+    if (pad._core) return pad._core;
+    const sh = pad.shape;
+    if (!sh) {
+      pad._core = { kind: 'point', x: pad.x, y: pad.y, r: 0 };
+      return pad._core;
+    }
+    if (sh.padType === 'POLYGON' && sh.poly) {
+      pad._core = { kind: 'poly', ring: sh.poly, r: 0 };
+      return pad._core;
+    }
+    const cs = sh.cos, sn = sh.sin;
+    if (sh.padType === 'ELLIPSE') {
+      if (Math.abs(sh.hx - sh.hy) < 1e-4) {
+        pad._core = { kind: 'point', x: pad.x, y: pad.y, r: sh.hx };
+        return pad._core;
+      }
+      const pts = [];
+      for (let i = 0; i < 64; i++) {
+        const a = (i * Math.PI * 2) / 64;
+        const lx = sh.hx * Math.cos(a), ly = sh.hy * Math.sin(a);
+        pts.push([pad.x + lx * cs - ly * sn, pad.y + lx * sn + ly * cs]);
+      }
+      pad._core = { kind: 'poly', ring: { pts, bbox: bboxOfPoints(pts) }, r: 0 };
+      return pad._core;
+    }
+    const r = sh.padType === 'OVAL' ? Math.min(sh.hx, sh.hy) : Math.min(sh.radius || 0, sh.hx, sh.hy);
+    const chx = Math.max(0, sh.hx - r), chy = Math.max(0, sh.hy - r);
+    if (chx <= EPS && chy <= EPS) {
+      pad._core = { kind: 'point', x: pad.x, y: pad.y, r };
+      return pad._core;
+    }
+    if (chx <= EPS || chy <= EPS) {
+      const lx = chx > EPS ? chx : 0, ly = chx > EPS ? 0 : chy;
+      const dx = lx * cs - ly * sn, dy = lx * sn + ly * cs;
+      pad._core = { kind: 'seg', ax: pad.x - dx, ay: pad.y - dy, bx: pad.x + dx, by: pad.y + dy, r };
+      return pad._core;
+    }
+    const corners = [[-chx, -chy], [chx, -chy], [chx, chy], [-chx, chy]];
+    const pts = corners.map(([lx, ly]) => [pad.x + lx * cs - ly * sn, pad.y + lx * sn + ly * cs]);
+    pad._core = { kind: 'poly', ring: { pts, bbox: bboxOfPoints(pts) }, r };
+    return pad._core;
+  }
+
+  function pointToRingDist(px, py, ring) {
+    if (pointInRing(px, py, ring)) return 0;
+    const pts = ring.pts;
+    let bestSq = Infinity;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const dSq = pointToSegDistSq(px, py, pts[j][0], pts[j][1], pts[i][0], pts[i][1]);
+      if (dSq < bestSq) bestSq = dSq;
+    }
+    return Math.sqrt(bestSq);
+  }
+
+  function segToRingDist(ax, ay, bx, by, ring) {
+    if (pointInRing(ax, ay, ring) || pointInRing(bx, by, ring)) return 0;
+    const pts = ring.pts;
+    let best = Infinity;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const d = segSegDist(ax, ay, bx, by, pts[j][0], pts[j][1], pts[i][0], pts[i][1]);
+      if (d === 0) return 0;
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function ringToRingDist(r1, r2) {
+    const p1 = r1.pts, p2 = r2.pts;
+    for (let i = 0; i < p1.length; i++) if (pointInRing(p1[i][0], p1[i][1], r2)) return 0;
+    for (let i = 0; i < p2.length; i++) if (pointInRing(p2[i][0], p2[i][1], r1)) return 0;
+    let best = Infinity;
+    for (let i = 0, j = p1.length - 1; i < p1.length; j = i++) {
+      const ax = p1[j][0], ay = p1[j][1], bx = p1[i][0], by = p1[i][1];
+      for (let k = 0, l = p2.length - 1; k < p2.length; l = k++) {
+        const d = segSegDist(ax, ay, bx, by, p2[l][0], p2[l][1], p2[k][0], p2[k][1]);
+        if (d === 0) return 0;
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  }
+
+  function padPadDist(p1, p2) {
+    const c1 = padCore(p1), c2 = padCore(p2);
+    let d;
+    if (c1.kind === 'point') {
+      if (c2.kind === 'point') d = Math.hypot(c1.x - c2.x, c1.y - c2.y);
+      else if (c2.kind === 'seg') d = pointToSegDist(c1.x, c1.y, c2.ax, c2.ay, c2.bx, c2.by);
+      else d = pointToRingDist(c1.x, c1.y, c2.ring);
+    } else if (c1.kind === 'seg') {
+      if (c2.kind === 'point') d = pointToSegDist(c2.x, c2.y, c1.ax, c1.ay, c1.bx, c1.by);
+      else if (c2.kind === 'seg') d = segSegDist(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by);
+      else d = segToRingDist(c1.ax, c1.ay, c1.bx, c1.by, c2.ring);
+    } else {
+      if (c2.kind === 'point') d = pointToRingDist(c2.x, c2.y, c1.ring);
+      else if (c2.kind === 'seg') d = segToRingDist(c2.ax, c2.ay, c2.bx, c2.by, c1.ring);
+      else d = ringToRingDist(c1.ring, c2.ring);
+    }
+    return Math.max(0, d - c1.r - c2.r);
+  }
+
+  function padNearIsland(pad, island, tol) {
+    const c = padCore(pad);
+    const effTol = Math.max(0, c.r + tol);
+    if (c.kind === 'point') return pointNearIsland(c.x, c.y, island, effTol);
+    if (c.kind === 'seg') return segNearIsland(c.ax, c.ay, c.bx, c.by, island, effTol);
+    return regionsTouch({ subpaths: [c.ring], bbox: c.ring.bbox }, island, effTol);
   }
 
   function segHitsAABB(ax, ay, bx, by, hx, hy) {
@@ -753,15 +951,16 @@ const CopperEngine = (() => {
                 // Legacy point-only pad (synthetic fixtures without defaultPad): endpoint at centre <= 0.02
                 const dEnd = Math.min(Math.hypot(seg.x1 - pad.x, seg.y1 - pad.y), Math.hypot(seg.x2 - pad.x, seg.y2 - pad.y));
                 if (dEnd <= 0.02) {
-                  hitSame = seg.net === pad.net;
-                  hitConflict = Boolean(pad.net && seg.net !== pad.net);
+                  hitSame = Boolean(pad.net && seg.net === pad.net);
+                  hitConflict = Boolean(seg.net && seg.net !== pad.net);
+                  if (hitConflict && seg.kind !== 'spoke') hitShort = true;
                 }
               } else {
                 const d = segDistToPad(seg.x1, seg.y1, seg.x2, seg.y2, pad);
-                if (seg.net === pad.net) {
+                if (pad.net && seg.net === pad.net) {
                   if (d <= seg.hw + CONTACT_TOL) hitSame = true;
-                } else if (pad.net) {
-                  // Physical intrusion into pad copper or trace center passing inside pad
+                } else {
+                  // Physical intrusion into pad copper or trace center passing inside pad (incl. empty-net/NC pads)
                   if (d <= 0.02) {
                     hitConflict = true;
                     if (seg.kind !== 'spoke') hitShort = true;
@@ -778,8 +977,8 @@ const CopperEngine = (() => {
               } else if (hitConflict) {
                 pad.copperNear.push({ net: seg.net, line: seg.line, layer: seg.layer, kind: seg.kind });
               }
-              if (hitShort && pad.net && seg.net !== pad.net) {
-                addShort(seg.layer, pad.net, seg.net, 'pad:' + pad.pin, seg.kind, pad.line, seg.line, pad.x, pad.y);
+              if (hitShort && seg.net && seg.net !== pad.net) {
+                addShort(seg.layer, pad.net || ('NC:' + pad.pin), seg.net, 'pad:' + pad.pin, seg.kind, pad.line, seg.line, pad.x, pad.y);
               }
             }
           }
@@ -822,19 +1021,16 @@ const CopperEngine = (() => {
                 if (seenPad.has(pi)) continue;
                 seenPad.add(pi);
                 const pad = points[pi];
-                if (!pad.net || !pad.shape || !bboxesOverlap(via._bbox, pad._bbox, CONTACT_TOL)) continue;
+                if (!pad.shape || !bboxesOverlap(via._bbox, pad._bbox, CONTACT_TOL)) continue;
                 const d = pointDistToPad(via.x, via.y, pad);
-                if (pad.net === via.net) {
+                if (pad.net && pad.net === via.net) {
                   if (d <= via._r + CONTACT_TOL) {
                     dsu.unite(P + S + i, pi);
                     pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
                   }
-                } else if (d <= 0.02) {
+                } else if (d <= 0.02 || d < via._r - SHORT_MARGIN) {
                   pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
-                  addShort(layer, pad.net, via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
-                } else if (d < via._r - SHORT_MARGIN) {
-                  pad.copperNear.push({ net: via.net, line: via.line, layer, kind: 'via' });
-                  addShort(layer, pad.net, via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
+                  addShort(layer, pad.net || ('NC:' + pad.pin), via.net, 'pad:' + pad.pin, 'via', pad.line, via.line, via.x, via.y);
                 }
               }
             }
@@ -879,115 +1075,167 @@ const CopperEngine = (() => {
     };
 
     if (R > 0) {
-      // Pads <-> Regions
+      // Pads <-> Regions (same-net union + foreign/NC pad intrusion)
       for (let i = 0; i < P; i++) {
         const pad = points[i];
-        if (!pad.net || !pad.shape) continue;
+        if (!pad.shape) continue;
         const layers = pad.layers && pad.layers.length ? pad.layers : [pad.layer];
-        const samples = padSamplePoints(pad);
         for (const layer of layers) {
           for (const ri of candidateRegions(layer, pad._bbox)) {
             const reg = regions[ri];
-            if (!reg.net || !bboxesOverlap(pad._bbox, reg.bbox, 0.5)) continue;
-            if (reg.net === pad.net) {
-              let inside = false;
-              for (let s = 0; s < samples.length; s++) {
-                if (pointNearIsland(samples[s][0], samples[s][1], reg, 0.5)) { inside = true; break; }
-              }
-              if (inside) {
+            if (!reg.net || !bboxesOverlap(pad._bbox, reg.bbox, CONTACT_TOL)) continue;
+            if (pad.net && reg.net === pad.net) {
+              if (padNearIsland(pad, reg, CONTACT_TOL)) {
                 dsu.unite(i, P + S + V + ri);
                 pad.copperNear.push({ net: reg.net, line: reg.line, layer, kind: reg.kind });
               }
             } else {
-              // Pad interior copper submerged inside a foreign-net solid fill/poured copper island
-              let submerged = false;
-              for (let s = 0; s < samples.length; s++) {
-                if (pointInIsland(samples[s][0], samples[s][1], reg)) { submerged = true; break; }
+              if (padNearIsland(pad, reg, 0)) {
+                pad.copperNear.push({ net: reg.net, line: reg.line, layer, kind: reg.kind });
+                addShort(layer, pad.net || ('NC:' + pad.pin), reg.net, 'pad:' + pad.pin, reg.kind, pad.line, reg.line, pad.x, pad.y);
               }
-              if (submerged) pad.copperNear.push({ net: reg.net, line: reg.line, layer, kind: reg.kind });
             }
           }
         }
       }
-      // Vias <-> Regions (same-net only)
+      // Vias <-> Regions (same-net union + foreign-net short)
       for (let i = 0; i < V; i++) {
         const via = vias[i];
         if (!via.net) continue;
         const layers = via.layers && via.layers.length ? via.layers : activeLayers;
+        const sameTol = via._r + CONTACT_TOL;
+        const shortTol = Math.max(0, via._r - SHORT_MARGIN);
         for (const layer of layers) {
-          for (const ri of candidateRegions(layer, via._bbox, via.net)) {
+          for (const ri of candidateRegions(layer, via._bbox)) {
             const reg = regions[ri];
-            if (!bboxesOverlap(via._bbox, reg.bbox, via._r + 0.5)) continue;
-            if (pointNearIsland(via.x, via.y, reg, via._r + 0.5)) {
-              dsu.unite(P + S + i, P + S + V + ri);
+            if (!reg.net) continue;
+            if (reg.net === via.net) {
+              if (dsu.find(P + S + i) === dsu.find(P + S + V + ri)) continue;
+              if (!bboxesOverlap(via._bbox, reg.bbox, CONTACT_TOL)) continue;
+              if (pointNearIsland(via.x, via.y, reg, sameTol)) {
+                dsu.unite(P + S + i, P + S + V + ri);
+              }
+            } else {
+              if (!bboxesOverlap(via._bbox, reg.bbox, 0)) continue;
+              if (pointNearIsland(via.x, via.y, reg, shortTol)) {
+                addShort(layer, via.net, reg.net, 'via', reg.kind, via.line, reg.line, via.x, via.y);
+              }
             }
           }
         }
       }
-      // Same-net segments (incl. thermal spokes) <-> Regions (same-net only)
+      // Segments (incl. thermal spokes) <-> Regions (same-net exact union + foreign-net short)
       for (let i = 0; i < S; i++) {
         const seg = segs[i];
         if (!seg.net) continue;
-        const endTol = seg.hw + 0.6;
-        const bodyTol = seg.hw + CONTACT_TOL;
-        const qBox = [seg.bbox[0] - 0.6, seg.bbox[1] - 0.6, seg.bbox[2] + 0.6, seg.bbox[3] + 0.6];
-        for (const ri of candidateRegions(seg.layer, qBox, seg.net)) {
-          if (dsu.find(P + i) === dsu.find(P + S + V + ri)) continue;
+        const sameTol = seg.hw + CONTACT_TOL;
+        const shortTol = Math.max(0, seg.hw - SHORT_MARGIN);
+        const qBox = [seg.bbox[0] - CONTACT_TOL, seg.bbox[1] - CONTACT_TOL, seg.bbox[2] + CONTACT_TOL, seg.bbox[3] + CONTACT_TOL];
+        const cands = seg.kind === 'spoke'
+          ? candidateRegions(seg.layer, qBox, seg.net)
+          : candidateRegions(seg.layer, qBox);
+        for (const ri of cands) {
           const reg = regions[ri];
-          if (!bboxesOverlap(seg.bbox, reg.bbox, 0.6)) continue;
-          if (pointNearIsland(seg.x1, seg.y1, reg, endTol) ||
-              pointNearIsland(seg.x2, seg.y2, reg, endTol) ||
-              segNearIsland(seg.x1, seg.y1, seg.x2, seg.y2, reg, bodyTol)) {
-            dsu.unite(P + i, P + S + V + ri);
+          if (!reg.net) continue;
+          if (reg.net === seg.net) {
+            if (dsu.find(P + i) === dsu.find(P + S + V + ri)) continue;
+            if (!bboxesOverlap(seg.bbox, reg.bbox, CONTACT_TOL)) continue;
+            if (segNearIsland(seg.x1, seg.y1, seg.x2, seg.y2, reg, sameTol)) {
+              dsu.unite(P + i, P + S + V + ri);
+            }
+          } else if (seg.kind !== 'spoke') {
+            if (!bboxesOverlap(seg.bbox, reg.bbox, 0)) continue;
+            if (segNearIsland(seg.x1, seg.y1, seg.x2, seg.y2, reg, shortTol)) {
+              const mx = (seg.x1 + seg.x2) / 2, my = (seg.y1 + seg.y2) / 2;
+              const sx = pointInIsland(seg.x1, seg.y1, reg) ? seg.x1 : (pointInIsland(seg.x2, seg.y2, reg) ? seg.x2 : Math.max(reg.bbox[0], Math.min(reg.bbox[2], mx)));
+              const sy = pointInIsland(seg.x1, seg.y1, reg) ? seg.y1 : (pointInIsland(seg.x2, seg.y2, reg) ? seg.y2 : Math.max(reg.bbox[1], Math.min(reg.bbox[3], my)));
+              addShort(seg.layer, seg.net, reg.net, seg.kind, reg.kind, seg.line, reg.line, sx, sy);
+            }
           }
         }
       }
-      // Same-net, same-layer Region <-> Region exact polygon contact/overlap
+      // Same-layer Region <-> Region: same-net exact union + foreign-net solid FILL overlap short
       const checkedRegPairs = new Set();
       for (let i = 0; i < R; i++) {
         if (regionIsLarge[i]) continue;
         const r1 = regions[i];
         if (!r1.net) continue;
         const qBox = [r1.bbox[0] - CONTACT_TOL, r1.bbox[1] - CONTACT_TOL, r1.bbox[2] + CONTACT_TOL, r1.bbox[3] + CONTACT_TOL];
-        for (const j of candidateRegions(r1.layer, qBox, r1.net)) {
+        const cands = r1.kind === 'fill'
+          ? candidateRegions(r1.layer, qBox)
+          : candidateRegions(r1.layer, qBox, r1.net);
+        for (const j of cands) {
           if (j === i) continue;
           const lo = i < j ? i : j, hi = i < j ? j : i;
           const pk = lo * 1000003 + hi;
           if (checkedRegPairs.has(pk)) continue;
           checkedRegPairs.add(pk);
-          if (dsu.find(P + S + V + i) === dsu.find(P + S + V + j)) continue;
-          if (regionsTouch(r1, regions[j], CONTACT_TOL)) {
-            dsu.unite(P + S + V + i, P + S + V + j);
+          const r2 = regions[j];
+          if (!r2.net) continue;
+          if (r1.net === r2.net) {
+            if (dsu.find(P + S + V + i) === dsu.find(P + S + V + j)) continue;
+            if (regionsTouch(r1, r2, CONTACT_TOL)) {
+              dsu.unite(P + S + V + i, P + S + V + j);
+            }
+          } else if (r1.kind === 'fill' || r2.kind === 'fill') {
+            if (regionsTouch(r1, r2, 0)) {
+              const cx = (Math.max(r1.bbox[0], r2.bbox[0]) + Math.min(r1.bbox[2], r2.bbox[2])) / 2;
+              const cy = (Math.max(r1.bbox[1], r2.bbox[1]) + Math.min(r1.bbox[3], r2.bbox[3])) / 2;
+              addShort(r1.layer, r1.net, r2.net, r1.kind, r2.kind, r1.line, r2.line, cx, cy);
+            }
           }
         }
       }
-      for (const arr of largeRegionsByLayerNet.values()) {
+      for (const arr of largeRegionsByLayer.values()) {
         for (let a = 0; a < arr.length; a++) {
           const i = arr[a], r1 = regions[i];
+          if (!r1.net) continue;
           for (let b = a + 1; b < arr.length; b++) {
-            const j = arr[b];
-            if (dsu.find(P + S + V + i) === dsu.find(P + S + V + j)) continue;
-            if (regionsTouch(r1, regions[j], CONTACT_TOL)) {
-              dsu.unite(P + S + V + i, P + S + V + j);
+            const j = arr[b], r2 = regions[j];
+            if (!r2.net) continue;
+            if (r1.net === r2.net) {
+              if (dsu.find(P + S + V + i) === dsu.find(P + S + V + j)) continue;
+              if (regionsTouch(r1, r2, CONTACT_TOL)) {
+                dsu.unite(P + S + V + i, P + S + V + j);
+              }
+            } else if (r1.kind === 'fill' || r2.kind === 'fill') {
+              if (regionsTouch(r1, r2, 0)) {
+                const cx = (Math.max(r1.bbox[0], r2.bbox[0]) + Math.min(r1.bbox[2], r2.bbox[2])) / 2;
+                const cy = (Math.max(r1.bbox[1], r2.bbox[1]) + Math.min(r1.bbox[3], r2.bbox[3])) / 2;
+                addShort(r1.layer, r1.net, r2.net, r1.kind, r2.kind, r1.line, r2.line, cx, cy);
+              }
             }
           }
         }
       }
     }
 
-    // 5. Pad <-> Pad direct same-net touch (e.g. overlapping pads of same net or multi-pad pins)
-    for (const arr of padGrid.values()) {
+    // 5. Pad-to-pad contact. Bounds only reject candidates. Compare the modelled shapes.
+    const checkedPadPairs = new Set();
+    for (const [cell,arr] of padGrid) {
       if (arr.length < 2) continue;
       for (let a = 0; a < arr.length; a++) {
         const i = arr[a], p1 = points[i];
-        if (!p1.net || !p1.shape) continue;
+        if (!p1.shape) continue;
         for (let b = a + 1; b < arr.length; b++) {
           const j = arr[b], p2 = points[j];
-          if (p2.net !== p1.net || !p2.shape) continue;
+          if (!p2.shape || (!p1.net && !p2.net)) continue;
+          const lo = i < j ? i : j, hi = i < j ? j : i;
+          const pk = lo * P + hi;
+          if (checkedPadPairs.has(pk)) continue;
+          checkedPadPairs.add(pk);
+          if (dsu.find(i) === dsu.find(j)) continue;
           if (!bboxesOverlap(p1._bbox, p2._bbox, CONTACT_TOL)) continue;
-          if (pointDistToPad(p2.x, p2.y, p1) <= (p2.shape.boundR || 0) + CONTACT_TOL &&
-              pointDistToPad(p1.x, p1.y, p2) <= (p1.shape.boundR || 0) + CONTACT_TOL) {
-            dsu.unite(i, j);
+          if (Math.hypot(p1.x - p2.x, p1.y - p2.y) > (p1.shape.boundR || 0) + (p2.shape.boundR || 0) + CONTACT_TOL) continue;
+          const distance = padPadDist(p1, p2);
+          if (p1.net === p2.net) {
+            if (distance <= CONTACT_TOL) dsu.unite(i, j);
+          } else if (distance <= EPS) {
+            const layer = Number(cell.split(':')[0]);
+            if (p2.net) p1.copperNear.push({net:p2.net,line:p2.line,layer,kind:'pad',pin:p2.pin,ref:p2.ref});
+            if (p1.net) p2.copperNear.push({net:p1.net,line:p1.line,layer,kind:'pad',pin:p1.pin,ref:p1.ref});
+            addShort(layer, p1.net || 'NC:'+p1.pin, p2.net || 'NC:'+p2.pin, 'pad:'+p1.pin,
+              'pad:'+p2.pin, p1.line, p2.line, (p1.x+p2.x)/2, (p1.y+p2.y)/2);
           }
         }
       }
@@ -1100,17 +1348,18 @@ const CopperEngine = (() => {
       });
     }
 
-    // Pad-to-copper conflicts (physical copper touching pad disagrees with pad's declared net)
+    // Pad-to-copper conflicts (physical copper touching pad disagrees with pad's declared net, incl. empty-net/NC pads)
     const copperConflicts = [];
     for (const p of points) {
-      if (!p.net) continue;
       const bad = p.copperNear.filter(c => c.net && c.net !== p.net);
       if (bad.length) {
+        const siblings = bad.filter(c => c.kind==='pad' && p.ref && c.ref===p.ref);
+        p.possibleNetTie = !p.net && new Set(siblings.map(c=>c.net)).size >= 2;
         copperConflicts.push({
           pin: p.pin, ref: p.ref, x: p.x, y: p.y, layer: p.layer,
           line: p.line, net: p.net,
           near: p.near,
-          copperHits: bad
+          copperHits: bad, possibleNetTie:p.possibleNetTie
         });
       }
     }
@@ -1185,6 +1434,8 @@ const CopperEngine = (() => {
     arcToSegments,
     pointDistToPad,
     segDistToPad,
+    padPadDist,
+    padNearIsland,
     segSegDist,
     pointInIsland,
     pointNearIsland,

@@ -13,11 +13,12 @@ const IntentCompiler = (() => {
   }
 
   function extractTokensStrict(str) {
-    const cleaned = str.replace(/(?:接口|器件|引脚|网络|信号|和|与|以及|的|连接|定义|链路|关系|保持不变|不变|\b(?:and|with|pins?|nets?|interfaces?|unchanged)\b)/gi, ' ');
-    const parts = cleaned.split(/[\s,，、/+]+/).map(s => s.trim()).filter(Boolean);
+    // Signs belong to names such as +5V, D+ and D-. Never split or trim them.
+    const cleaned = str.replace(/(?:接口|器件|引脚|网络|信号|和|与|以及|的|连接|定义|链路|关系|保持不变|不变)/g, ' ');
+    const parts = cleaned.split(/[\s,，、]+/).filter(s => s && !/^(?:and|with|pins?|nets?|interfaces?|unchanged)$/i.test(s));
     const valid = [];
     for (const part of parts) {
-      if (!/^[A-Za-z0-9_.$]+(?:-[A-Za-z0-9_.$]+)?$/.test(part)) return null;
+      if (!/^[+-]?[A-Za-z0-9_.$]+(?:-[A-Za-z0-9_.$]+)*[+-]?$/.test(part)) return null;
       if (!valid.includes(part)) valid.push(part);
     }
     return valid.length ? valid : null;
@@ -29,6 +30,7 @@ const IntentCompiler = (() => {
     if (!clauses.length) throw Error('请输入至少一条改板保护要求');
 
     const targets = [];
+    const networkTargets = [];
     const allow = { addPins: [], removePins: [], renameNets: [], allowPinMoves: [] };
     const checks = {
       checkSeriesChains: true,
@@ -99,7 +101,7 @@ const IntentCompiler = (() => {
         const mRem = clause.match(/^(?:允许|permit|allow)\s*(?:移除|删除|去掉|remove(?:\s+pin)?)\s*(.+)$/i);
         if (mRem) {
           const toks = extractTokensStrict(mRem[1]);
-          if (toks && toks.every(t => t.includes('-'))) {
+          if (toks && toks.every(t => /^[A-Za-z0-9_.$]+-[A-Za-z0-9_.$]+$/.test(t))) {
             for (const p of toks) allow.removePins.push(p);
             parsedClauses.push({ kind: 'allow_remove', pins: toks, raw: clause });
             matched = true;
@@ -121,6 +123,7 @@ const IntentCompiler = (() => {
           const toks = extractTokensStrict(mProt[1]);
           if (toks) {
             for (const t of toks) if (!targets.includes(t)) targets.push(t);
+            if (/^(?:网络|nets?\s+)/i.test(mProt[1])) networkTargets.push(...toks);
             parsedClauses.push({ kind: 'protect', targets: toks, raw: clause });
             matched = true;
           }
@@ -150,6 +153,7 @@ const IntentCompiler = (() => {
       schema: 'pintrace.intent/v1',
       requiresConfirmation: true,
       targets,
+      networkTargets,
       allow,
       checks,
       parsedClauses,
@@ -163,7 +167,7 @@ const IntentCompiler = (() => {
     if (options.targets || options.protect || options.allow)
       throw Error('意图规则不能与手填保护目标或允许项混用');
     const spec = compileIntent(options.intent);
-    return { targets: spec.targets, allow: spec.allow, ...spec.checks, maxHops: options.maxHops,
+    return { targets: spec.targets, networkTargets:spec.networkTargets, allow: spec.allow, ...spec.checks, maxHops: options.maxHops,
       requireCopper: spec.checks.requireCopper || Boolean(options.requireCopper) };
   }
 

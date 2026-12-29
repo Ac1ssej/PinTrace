@@ -26,8 +26,13 @@ test('traces multi-hop signal chains across 2-pin resistors and ferrite beads wi
   const dm = tr.chains.find(c => c.from === 'USB1-5');
   const dp = tr.chains.find(c => c.from === 'USB1-6');
   const gnd = tr.chains.find(c => c.from === 'USB1-4');
-  assert.deepEqual(dm.endpoints, [{ pin: 'U1-18', net: 'MCU_USB_DM_F', via: ['R1', 'FB1'] }]);
-  assert.deepEqual(dp.endpoints, [{ pin: 'U1-19', net: 'MCU_USB_DP', via: ['R2'] }]);
+  assert.deepEqual(dm.endpoints, [{ pin: 'U1-18', net: 'MCU_USB_DM_F', via: ['R1', 'FB1'], steps:[
+    {entry:'R1-1',exit:'R1-2',from:'USB_DM_EXT',to:'MCU_USB_DM'},
+    {entry:'FB1-1',exit:'FB1-2',from:'MCU_USB_DM',to:'MCU_USB_DM_F'}
+  ] }]);
+  assert.deepEqual(dp.endpoints, [{ pin: 'U1-19', net: 'MCU_USB_DP', via: ['R2'], steps:[
+    {entry:'R2-1',exit:'R2-2',from:'USB_DP_EXT',to:'MCU_USB_DP'}
+  ] }]);
   assert.equal(gnd.isPower, true);
   assert.deepEqual(gnd.endpoints, [{ pin: '@RAIL:GND', net: 'GND', via: [] }]);
 });

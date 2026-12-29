@@ -59,12 +59,12 @@ const ChainEngine = (() => {
     return passThrough;
   }
 
-  function tracePin(parsed, startPin, ctx, maxHops = 3) {
+  function tracePin(parsed, startPin, ctx, maxHops = 3, retainedNet = null) {
     const { passThrough } = ctx;
-    if (parsed.unconnected.has(startPin)) {
+    if (!retainedNet && parsed.unconnected.has(startPin)) {
       return { from: startPin, fromNet: null, unconnected: true, isPower: false, endpoints: [] };
     }
-    const startNet = parsed.pins.get(startPin);
+    const startNet = retainedNet || parsed.pins.get(startPin);
     if (!startNet) {
       return { from: startPin, fromNet: null, unconnected: false, missing: true, isPower: false, endpoints: [] };
     }
@@ -82,7 +82,7 @@ const ChainEngine = (() => {
 
     const endpoints = [];
     const seenEndpoint = new Set();
-    const queue = [{ net: startNet, fromPin: startPin, via: [], visitedComps: new Set([startPin.split('-')[0]]), visitedNets: new Set([startNet]) }];
+    const queue = [{ net: startNet, fromPin: startPin, via: [], steps: [], visitedComps: new Set([startPin.split('-')[0]]), visitedNets: new Set([startNet]) }];
 
     while (queue.length) {
       if (queue.length + endpoints.length > 10000) throw Error('信号路径过多，请减少追踪跳数');
@@ -105,16 +105,17 @@ const ChainEngine = (() => {
               net: nextNet,
               fromPin: otherPin,
               via: [...cur.via, ref],
+              steps: [...cur.steps, {entry:peer, exit:otherPin, from:cur.net, to:nextNet}],
               visitedComps: nextVisitedComps,
               visitedNets: nextVisitedNets
             });
           }
           continue;
         }
-        const ek = peer + '|' + cur.via.join('>');
+        const ek = JSON.stringify([peer,cur.steps]);
         if (!seenEndpoint.has(ek)) {
           seenEndpoint.add(ek);
-          endpoints.push({ pin: peer, net: cur.net, via: cur.via });
+          endpoints.push({ pin: peer, net: cur.net, via: cur.via, ...(cur.steps.length ? {steps:cur.steps} : {}) });
         }
       }
     }
@@ -123,7 +124,7 @@ const ChainEngine = (() => {
     return { from: startPin, fromNet: startNet, unconnected: false, isPower: false, endpoints };
   }
 
-  function resolveTargets(parsed, targets, byComp) {
+  function resolveTargets(parsed, targets, byComp, networkTargets = []) {
     const tokens = Array.isArray(targets)
       ? targets.flatMap(t => String(t).split(/[\s,，;；]+/)).filter(Boolean)
       : String(targets || '').split(/[\s,，;；]+/).filter(Boolean);
@@ -131,6 +132,9 @@ const ChainEngine = (() => {
     if (!unique.length) throw Error('请指定至少一个目标器件、引脚或网络');
     const pinSet = new Set();
     for (const key of unique) {
+      if (networkTargets.includes(key) && !parsed.nets.has(key)) throw Error('找不到指定网络 ' + key);
+      if (parsed.nets.has(key) && (byComp.has(key) || parsed.pins.has(key) || parsed.unconnected.has(key)))
+        throw Error('目标同时匹配网络与器件或引脚，请明确指定其他引脚 ' + key);
       if (byComp.has(key)) {
         for (const p of byComp.get(key)) pinSet.add(p);
       } else if (parsed.pins.has(key) || parsed.unconnected.has(key)) {
@@ -196,7 +200,7 @@ const ChainEngine = (() => {
     const maxHops = hopLimit(options.maxHops);
     const byComp = buildComponentIndex(parsed);
     const passThrough = detectPassThroughs(parsed, byComp);
-    const resolved = resolveTargets(parsed, options.targets || options.protect, byComp);
+    const resolved = resolveTargets(parsed, options.targets || options.protect, byComp, options.networkTargets);
     const allow = normalizeAllow(options.allow);
     const checks = {
       checkSeriesChains: options.checkSeriesChains !== false,
@@ -220,7 +224,7 @@ const ChainEngine = (() => {
         unconnected: Boolean(trace.unconnected),
         isPower: Boolean(trace.isPower),
         peers,
-        chains: trace.endpoints.map(e => ({ to: e.pin, via: e.via, endNet: e.net }))
+        chains: trace.endpoints.map(e => ({ to: e.pin, via: e.via, endNet: e.net, ...(e.steps ? {steps:e.steps} : {}) }))
       });
     }
 
@@ -246,6 +250,7 @@ const ChainEngine = (() => {
       schema: 'pintrace.contract/v1',
       sourceFormat: parsed.stats?.format || 'unknown',
       targets: resolved.tokens,
+      ...(resolved.tokens.some(t=>parsed.nets.has(t)) ? {literalNetTargets:true} : {}),
       maxHops,
       checks,
       allow,
@@ -262,6 +267,10 @@ const ChainEngine = (() => {
     const {fingerprint, ...core} = contract;
     if (!contract.pins.length || !contract.checks || !contract.targets?.length ||
         fingerprint !== fnv1a(JSON.stringify(core))) throw Error('契约为空或指纹不匹配，请核对基准文件');
+    // Old compilers could silently bind "+5V" to "5V". The original spelling
+    // cannot be recovered from the frozen target, so never guess it on verify.
+    if (!contract.literalNetTargets && contract.pins.some(p=>p.net && contract.targets.includes(p.net)))
+      throw Error('旧契约未保留网络目标的原始符号，请核对网名并从改前基准重新冻结契约');
     const maxHops = hopLimit(contract.maxHops);
     const checks = contract.checks || {};
     const allow = normalizeAllow(contract.allow);
@@ -285,6 +294,12 @@ const ChainEngine = (() => {
 
     const violations = [];
     const accepted = [];
+    for (const {pin,net} of allow.addPins) {
+      const actual=candidateParsed.pins.get(pin);
+      const expected=expectedNetName(net);
+      if ((actual !== undefined || candidateParsed.unconnected.has(pin)) && actual !== expected)
+        violations.push({code:'ADDITION_WRONG_NET',pin,expected,actual:actual ?? null});
+    }
     for (const pin of removeAllowSet) {
       if (candidateParsed.pins.has(pin) && !contract.pins.some(s =>
           (s.pin === pin || s.peers?.includes(pin)) && expectedNetName(s.net) === candidateParsed.pins.get(pin)))
@@ -316,20 +331,19 @@ const ChainEngine = (() => {
       const expNet = expectedNetName(spec.net);
       if (expNet) protectedNetsChecked.add(expNet);
 
-      if (!isPresentConn) {
-        if (removeAllowSet.has(pin)) {
-          accepted.push({ code: 'ALLOWED_REMOVE', pin, net: spec.net });
-        } else {
-          violations.push({
-            code: isPresentNC ? 'PIN_UNCONNECTED' : 'MISSING_LOCKED_PIN',
-            pin, expected: expNet, actual: isPresentNC ? null : 'missing'
-          });
-        }
+      // Removing an anchor never releases its net, other members or remaining chain.
+      const removed = !isPresentConn && removeAllowSet.has(pin);
+      if (!isPresentConn && !removed) {
+        violations.push({
+          code: isPresentNC ? 'PIN_UNCONNECTED' : 'MISSING_LOCKED_PIN',
+          pin, expected: expNet, actual: isPresentNC ? null : 'missing'
+        });
         continue;
       }
-
-      const actualNet = candidateParsed.pins.get(pin);
-      if (actualNet !== expNet) {
+      const actualNet = removed ? expNet : candidateParsed.pins.get(pin);
+      if (removed) {
+        accepted.push({ code: 'ALLOWED_REMOVE', pin, net: spec.net });
+      } else if (actualNet !== expNet) {
         if (moveAllow && moveAllow.to === actualNet && (!moveAllow.from || moveAllow.from === spec.net)) {
           accepted.push({ code: 'ALLOWED_MOVE', pin, from: spec.net, to: actualNet });
         } else {
@@ -363,10 +377,15 @@ const ChainEngine = (() => {
 
       // Check multi-hop signal chains (catches downstream swaps across series resistors/beads!)
       if (checks.checkSeriesChains !== false && !spec.isPower && Array.isArray(spec.chains)) {
-        const curTrace = tracePin(candidateParsed, pin, { byComp, passThrough }, maxHops);
-        const pathKey = (pin, via, net) => JSON.stringify([pin, via, net]);
-        const currentKey = e => pathKey(e.pin, e.via, e.net);
-        const expectedKey = c => pathKey(c.to, c.via, expectedNetName(c.endNet));
+        const curTrace = tracePin(candidateParsed, pin, { byComp, passThrough }, maxHops, removed ? expNet : null);
+        const pathKey = (pin, path, mapNet) => {
+          if (path.via.length && path.steps?.length !== path.via.length)
+            throw Error('旧契约缺少串联引脚信息，请从改前基准重新冻结契约');
+          return JSON.stringify([pin,path.via,mapNet(path.endNet ?? path.net),
+            path.steps?.map(s=>[s.entry,s.exit,mapNet(s.from),mapNet(s.to)])]);
+        };
+        const currentKey = e => pathKey(e.pin, e, n=>n);
+        const expectedKey = c => pathKey(c.to, c, expectedNetName);
         const curEndPins = new Set(curTrace.endpoints.map(currentKey));
         const expEndPins = new Set(spec.chains.map(expectedKey));
         const allowAdd = addAllowByNet.get(actualNet) || new Set();
@@ -433,7 +452,8 @@ const ChainEngine = (() => {
           violations.push({
             code: 'PAD_COPPER_CONFLICT',
             pin: c.pin, net: c.net, x: c.x, y: c.y, layer: c.layer, line: c.line,
-            copperNets: [...new Set(c.copperHits.map(h => h.net))]
+            copperNets: [...new Set(c.copperHits.map(h => h.net))],
+            copperHits:c.copperHits,possibleNetTie:c.possibleNetTie
           });
         }
       }
@@ -443,6 +463,11 @@ const ChainEngine = (() => {
         }
       }
       if (checks.requireCopper) {
+        if (!protectedNetsChecked.size) indeterminate.push({code:'NO_CONNECTED_TARGET'});
+        for (const spec of contract.pins) {
+          if (spec.unconnected && candidateParsed.unconnected.has(spec.pin) && !candidateParsed.layout.byPin?.get(spec.pin)?.length)
+            indeterminate.push({code:'NC_PAD_UNLOCATED',pin:spec.pin});
+        }
         if (!copper.hasRouting) {
           indeterminate.push({ code: 'UNROUTED_BOARD', reason: 'candidate board has no copper tracks/vias/fills' });
         } else {

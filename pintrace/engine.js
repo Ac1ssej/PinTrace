@@ -93,6 +93,11 @@ const PinTrace = (() => {
       exemptions.set(p,n);
     }
     const violations=[],accepted=[];
+    for(const [pin,net] of exemptions){
+      const actual=b.pins.get(pin);
+      if((actual!==undefined || b.unconnected.has(pin)) && actual!==net)
+        violations.push({code:'ADDITION_WRONG_NET',pin,net,actual:actual??null,anchors:nets.get(net),lost:[],unexpected:[pin]});
+    }
     for(const [net,anchors] of nets){
       const lost=a.nets.get(net).filter(p=>b.pins.get(p)!==net);
       const unexpected=[];
@@ -136,7 +141,7 @@ const PinTrace = (() => {
     const cleanPad = p => ({
       pin: p.pin, ref: p.ref, x: p.x, y: p.y, layer: p.layer,
       isThroughHole: Boolean(p.isThroughHole), line: p.line, net: p.net,
-      near: p.near,
+      near: p.near, possibleNetTie:Boolean(p.possibleNetTie),
       copperHits: (p.copperNear || []).filter(c => c.net && c.net !== p.net)
     });
     const evidence=[a,b].map(({layout,stats,crdt})=>{
