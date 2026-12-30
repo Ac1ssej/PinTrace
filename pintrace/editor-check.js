@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {invoke}=require('./project');
 const record=require('./evidence/UART-loop');
 
-async function exercise(host,contract,intent,baseline){
+async function exercise(host,contract,intent,baseline,renameIntent){
   const dialogs=[],inputs=[],saved=[],info=[],selected=[];
   const wrapped={
     sys_Dialog:{
@@ -30,6 +30,10 @@ async function exercise(host,contract,intent,baseline){
   if(baseline){
     await api.freezeBaseline();
     while(dialogs.length)await dialogs.shift()();
+    // Re-enter from PCB with a future rename on the unchanged baseline.
+    intent=renameIntent;
+    await api.freezeBaseline();
+    while(dialogs.length)await dialogs.shift()();
   }
   await api.exportReport();
   const report=saved.find(s=>s.schema==='pintrace.joint/v1');
@@ -44,6 +48,7 @@ async function exercise(host,contract,intent,baseline){
     }
   }
   return {info,inputs,selected,frozen:saved.find(s=>s.schema==='pintrace.contract/v1')?.fingerprint,
+    rename:saved.find(s=>s.allow?.renameNets?.length)?.fingerprint,
     exit:report?.exitCode,summary:report?.summary,contract:report?.contractFingerprint};
 }
 
@@ -51,6 +56,10 @@ function check(binary,root,entry,dest){
   const cli=(...args)=>invoke(path.resolve(binary),...args);
   const contract=JSON.parse(fs.readFileSync(path.join(root,'contract.json'),'utf8'));
   assert.equal(contract.fingerprint,record.contractFingerprint);
+  const renameIntent='保护 J1，允许将 TX 改名为 DBG_TX，要求物理铜连通';
+  const original=fs.readFileSync(path.join(root,'baseline/pcb/PCB2.epcb2'),'utf8');
+  const expected=require('./chain').freezeContract(require('./engine').parse(original,'UART'),
+    require('./intent').contractOptions({intent:renameIntent}));
   const bundle=fs.readFileSync(entry,'utf8');
   fs.mkdirSync(dest);
   for(const stage of record.stages){
@@ -68,7 +77,7 @@ function check(binary,root,entry,dest){
       const tab=await eda.dmt_EditorControl.openDocument('e6a2528e624140759706b28dea1a71e6');
       if(!tab||!await eda.dmt_EditorControl.waitForDocumentReady(tab,30000))throw Error("page not ready");
       function create(eda){\n${bundle}\nreturn edaEsbuildExportName;}
-      return await (${exercise})(eda,${JSON.stringify(contract)},${JSON.stringify(record.intent)},${stage.key==='baseline'});`;
+      return await (${exercise})(eda,${JSON.stringify(contract)},${JSON.stringify(record.intent)},${stage.key==='baseline'},${JSON.stringify(renameIntent)});`;
     fs.writeFileSync(code,prelude,{flag:'wx'});
     const prev=cli('session','list').filter(s=>s.status!=='closed');
     const session=cli('open','--path',path.join(dir,'RA6E2.eprj3'),'--headless','true');
@@ -82,7 +91,11 @@ function check(binary,root,entry,dest){
       assert.equal(result.contract,contract.fingerprint);
       assert.equal(result.summary.pcbInspectExitCode,0);
       assert.equal(result.summary.logicalAligned,true);
-      if(stage.key==='baseline')assert.equal(result.frozen,contract.fingerprint);
+      if(stage.key==='baseline'){
+        assert.equal(result.frozen,contract.fingerprint);
+        assert.equal(result.rename,expected.fingerprint);
+        console.log('Future rename fingerprint',result.rename);
+      }
       if(stage.key==='swapped'){
         assert.equal(result.summary.swaps,1);
         assert.equal(result.info.length,0);

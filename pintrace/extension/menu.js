@@ -17,7 +17,9 @@ const PinTraceMenu=(()=>{
         if(!value)return;
         const spec=IntentCompiler.compileIntent(value);
         const contract=PinTraceEditor.freeze(snapshot,value);
-        const preview=[snapshot.ctx.name,...spec.humanSummary,contract.pins.length+' 个引脚 · '+contract.fingerprint];
+        const preview=[snapshot.ctx.name,...spec.humanSummary];
+        if(contract.allow.renameNets.length)preview.push('基准按原名核验。改后复核要求原理图与 PCB 同时使用新名。');
+        preview.push(contract.pins.length+' 个引脚 · '+contract.fingerprint);
         eda.sys_Dialog.showConfirmationMessage(safe(preview.join('\n')),'PinTrace · 核对改前快照',
           '保存契约','取消',run(async ok=>{
             if(!ok)return;

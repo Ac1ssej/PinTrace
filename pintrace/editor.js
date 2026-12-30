@@ -115,8 +115,12 @@ const PinTraceEditor=(()=>{
   function freeze(snapshot,intent){
     const {schematic,board}=snapshot;
     const parsed=engine.parse(board.text,'改前 PCB');
-    const contract=chains.freezeContract(parsed,compiler.contractOptions({intent}));
-    const base=joint.review(contract,schematic,board.text);
+    const options=compiler.contractOptions({intent});
+    const contract=chains.freezeContract(parsed,options);
+    // Check the old design as it stands. A future rename is required only
+    // on the candidate. No planned changes may excuse a bad baseline.
+    const baseline=chains.freezeContract(parsed,{...options,allow:undefined});
+    const base=joint.review(baseline,schematic,board.text);
     if(!base.passed)throw Error('基准未通过联合复核，不能冻结。'+(base.issues[0]?.message||base.verdict));
     return contract;
   }

@@ -6,6 +6,23 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {buildDemoScenario}=require('./joint-ui');
 const record=require('./evidence/UART-loop');
 
+test('CLI and MCP refuse to export a baseline with missing anonymous trace width',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pt-export-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const board=path.join(dir,'board.epcb2'),out=path.join(dir,'contract.json');
+  const base=buildDemoScenario(record,'baseline').pcbText;
+  const trace={netName:'',layerId:1,startX:800,startY:390,endX:800,endY:510};
+  fs.writeFileSync(board,base+'\n{"type":"LINE","id":"gap"}||'+JSON.stringify(trace)+'|');
+  const cli=spawnSync(process.execPath,[path.join(__dirname,'cli.js'),'freeze',board,'--intent',record.intent,
+    '--out',out],{encoding:'utf8',windowsHide:true,timeout:20000});
+  assert.equal(cli.status,2);
+  assert.match(cli.stderr,/LINE.*不能冻结/);
+  assert.equal(fs.existsSync(out),false);
+  assert.throws(()=>require('./mcp').callTool('pintrace_freeze_contract',
+    {path:board,intent:record.intent,outPath:out}),/LINE.*不能冻结/);
+  assert.equal(fs.existsSync(out),false);
+});
+
 test('joint CLI and MCP stdio agree on complete reports and reject invalid input',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'joint-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

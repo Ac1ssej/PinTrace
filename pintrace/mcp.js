@@ -4,8 +4,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parse, compare, exitCode, inspectFile } = require('./engine');
-const { traceTargets, freezeContract, verifyContract } = require('./chain');
-const { compileIntent, contractOptions } = require('./intent');
+const { traceTargets, verifyContract } = require('./chain');
+const { compileIntent } = require('./intent');
+const freezeForExport = require('./freeze');
 const runProject = require('./project');
 
 const SERVER_INFO = { name: 'pintrace', version: '2.0.0' };
@@ -158,10 +159,10 @@ function callTool(name, args = {}) {
   if (name === 'pintrace_freeze_contract') {
     const raw = readText(args.path, 'path');
     const parsed = parse(raw, path.basename(args.path));
-    const contract = freezeContract(parsed, contractOptions({
+    const contract = freezeForExport(parsed, {
       targets: args.targets, allow: args.allow, maxHops: args.maxHops,
       requireCopper: args.requireCopper, intent: args.intent
-    }));
+    });
     if (args.outPath) {
       fs.writeFileSync(args.outPath, JSON.stringify(contract, null, 2), { encoding: 'utf8', flag: 'wx' });
     }

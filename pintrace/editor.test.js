@@ -86,3 +86,74 @@ test('reject partial capture, missing library sources and switched PCB IDs',asyn
     await assert.rejects(capture(eda));
   }
 });
+
+test('editor validates the original names before saving the future rename contract',async()=>{
+  const snap=await capture(fixture('baseline').eda);
+  const rule='保护 J1，允许将 TX 改名为 DBG_TX，要求物理铜连通';
+  const expected=require('./chain').freezeContract(require('./engine').parse(snap.board.text,'PCB'),
+    require('./intent').contractOptions({intent:rule}));
+  const contract=freeze(snap,rule);
+  assert.deepEqual(contract,expected);
+  const board={text:snap.board.text.replaceAll('"TX"','"DBG_TX"')};
+  const schematic=snap.schematic.replaceAll('TX','DBG_TX');
+  assert.equal(review({board,schematic},contract).exitCode,0);
+  for(const mismatch of [{...snap,board},{...snap,schematic}]){
+    const result=review(mismatch,contract);
+    assert.equal(result.exitCode,4);
+    assert.equal(result.summary.logicalAligned,false);
+    assert.throws(()=>freeze(mismatch,rule));
+  }
+  assert.throws(()=>freeze(snap,rule.replace('DBG_TX','RX')),/重名/);
+  assert.throws(()=>freeze(snap,rule+'，要求最小线宽 12 mil'),/基准/);
+  assert.throws(()=>freeze({...snap,board:{text:snap.board.text.split('\n')
+    .filter(s=>!s.includes('"type":"LINE"')).join('\n')}},rule),/基准/);
+});
+
+test('future rename plus addition keeps the original scope and rejects a point on RX',async()=>{
+  const snap=await capture(fixture('baseline').eda);
+  const contract=freeze(snap,record.intent+'，允许将 TX 改名为 DBG_TX');
+  const planned=await capture(fixture('planned').eda);
+  const renamed={board:{text:planned.board.text.replaceAll('"TX"','"DBG_TX"')},
+    schematic:planned.schematic.replaceAll('TX','DBG_TX')};
+  const result=review(renamed,contract);
+  assert.equal(result.exitCode,0);
+  assert.ok(result.pcb.accepted.some(a=>a.pin==='TP1-1'&&a.net==='DBG_TX'));
+  const wrong={...renamed,schematic:renamed.schematic.replace('TP1-1\n','').replace('RX\n','RX\nTP1-1\n')};
+  assert.equal(review(wrong,contract).exitCode,4);
+});
+
+test('both editor entry points save a future rename but cannot save incomplete copper',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const menu=fs.readFileSync(require.resolve('./extension/menu'),'utf8');
+  const rule='保护 J1，允许将 TX 改名为 DBG_TX，要求物理铜连通';
+  for(const doc of ['page','board'])for(const partial of [true,false]){
+    const {eda,state}=fixture('baseline');
+    state.doc=doc;
+    if(partial)state.source+='\n{"type":"LINE","id":"gap"}||'+
+      JSON.stringify({netName:'',layerId:1,startX:800,startY:390,endX:800,endY:510})+'|';
+    const dialogs=[],errors=[],saved=[],confirmed=[];
+    eda.sys_Dialog={
+      showInformationMessage:message=>errors.push(message),
+      showInputDialog:(...args)=>dialogs.push(()=>args.at(-1)(rule)),
+      showConfirmationMessage:(content,...args)=>{
+        confirmed.push(content);
+        dialogs.push(()=>args.at(-1)(true));
+      }
+    };
+    eda.sys_FileSystem={saveFile:async data=>saved.push(JSON.parse(await data.text()))};
+    const api=vm.runInNewContext(menu+'\nPinTraceMenu',{eda,Blob,
+      PinTraceEditor:require('./editor'),IntentCompiler:require('./intent')});
+    await api.freezeBaseline();
+    while(dialogs.length)await dialogs.shift()();
+    if(partial){
+      assert.equal(saved.length,0);
+      assert.equal(confirmed.length,0);
+      assert.match(errors[0],/基准/);
+    }else{
+      assert.deepEqual(errors,[]);
+      assert.match(confirmed[0],/原名核验/);
+      assert.equal(saved.length,1);
+      assert.deepEqual(saved[0].allow.renameNets,[{from:'TX',to:'DBG_TX'}]);
+    }
+  }
+});

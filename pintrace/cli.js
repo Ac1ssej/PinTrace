@@ -2,8 +2,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parse, compare, exitCode, inspectFile } = require('./engine');
-const { traceTargets, freezeContract, verifyContract, verificationExitCode } = require('./chain');
-const { compileIntent, contractOptions } = require('./intent');
+const { traceTargets, verifyContract, verificationExitCode } = require('./chain');
+const { compileIntent } = require('./intent');
+const freezeForExport = require('./freeze');
 
 function parseFlags(args, allowed) {
   const opts = {};
@@ -77,10 +78,10 @@ try {
     ]));
     const parsed = parse(fs.readFileSync(file, 'utf8'), path.basename(file));
     if (opts.target && opts.protect) throw Error('请只使用 --target 或 --protect');
-    const contract = freezeContract(parsed, contractOptions({
+    const contract = freezeForExport(parsed, {
       targets: opts.target || opts.protect, allow: opts.allow, intent: opts.intent,
       maxHops: opts.hops ? Number(opts.hops) : 3, requireCopper: Boolean(opts['require-copper'])
-    }));
+    });
     const json = JSON.stringify(contract, null, 2);
     if (opts.out) fs.writeFileSync(opts.out, json, { encoding: 'utf8', flag: 'wx' });
     console.log(json);

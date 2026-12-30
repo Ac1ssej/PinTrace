@@ -4,7 +4,7 @@
 const _copper = typeof module !== 'undefined' ? require('./copper') : (typeof CopperEngine !== 'undefined' ? CopperEngine : null);
 
 function isCopperLayer(layerId) {
-  return layerId === 1 || layerId === 2 || (layerId >= 15 && layerId <= 46);
+  return layerId === 1 || layerId === 2 || (Number.isInteger(layerId) && layerId >= 15 && layerId <= 46);
 }
 
 // Both the pad centre and polygon vertices use the footprint's drawing coordinates.
@@ -197,6 +197,8 @@ function parseBoard(text, label) {
   const pourMap = new Map();       // id -> { body, line }
   const pouredMap = new Map();     // id -> { body, line }
   const layerMap = new Map();      // layerId -> { name, type, use }
+  const missingLayers = new Map();
+  const layered = new Set(['LINE','ARC','POLY','FILL','POUR']);
 
   const devices = new Map(), library = new Map();
   const criticalTypes = new Set(['COMPONENT', 'ATTR', 'PAD_NET']);
@@ -232,6 +234,7 @@ function parseBoard(text, label) {
       }
       if (inBoard && id) {
         tombstones++;
+        if(layered.has(type))missingLayers.delete(type+':'+id);
         if (type === 'COMPONENT') compMap.delete(id);
         else if (type === 'ATTR') attrMap.delete(id);
         else if (type === 'PAD_NET') {
@@ -285,6 +288,16 @@ function parseBoard(text, label) {
         if(type==='POLY')polyMap.delete(id);
         if(type==='POUR')pourMap.delete(id);
         if(type==='LINE'||type==='ARC')lineMap.delete(type+':'+id);
+      }
+      // Only a valid non-copper layer can exclude an object from copper review.
+      // Resolve replacements and deletions before reporting missing layer data.
+      if(layered.has(type)){
+        const key=id?type+':'+id:'anonymous:'+line;
+        if(!Number.isInteger(body.layerId)||body.layerId<=0){
+          missingLayers.set(key,{type,body,line});
+          continue;
+        }
+        missingLayers.delete(key);
       }
       if (type === 'LAYER') {
         let lid = body.layerId;
@@ -415,8 +428,12 @@ function parseBoard(text, label) {
 
   const tracks = [], incompleteTracks = [], unsupported=[];
   function unknown(reason,type,body,line){
-    unsupported.push({reason,type,net:body.netName||'',layer:body.layerId,line});
+    const layer = type==='VIA' ? body.startLayerId : body.layerId;
+    const item = {reason,type,net:body.netName||'',line};
+    if (isCopperLayer(layer)) item.layer = layer;
+    unsupported.push(item);
   }
+  for(const {type,body,line} of missingLayers.values())unknown('invalid_layer',type,body,line);
   for(const {body,line} of polyMap.values()){
     const {width,layerId:layer,netName:net}=body;
     const pts=strokePoints(body.path);
@@ -439,8 +456,9 @@ function parseBoard(text, label) {
     if ([x, y, ex, ey, width].every(Number.isFinite) && width > 0) {
       usedCopperLayers.add(layer);
       tracks.push({ x, y, ex, ey, layer, net: net || '', width, line: lno, angle: type === 'ARC' ? angle : 0 });
-    } else if (net) {
-      incompleteTracks.push({net, layer, line: lno, type});
+    } else {
+      if (net) incompleteTracks.push({net, layer, line: lno, type});
+      unknown('incomplete_track', type, body, lno);
     }
   }
 
@@ -456,7 +474,12 @@ function parseBoard(text, label) {
   const vias = [];
   for (const { body, line: lno } of viaMap.values()) {
     const { centerX: x, centerY: y, viaDiameter, holeDiameter, netName: net, viaType, startLayerId, endLayerId } = body;
-    if (![x, y].every(Number.isFinite)) continue;
+    const validSpan = (startLayerId == null && endLayerId == null) ||
+      (isCopperLayer(startLayerId) && isCopperLayer(endLayerId) && startLayerId !== endLayerId);
+    if (![x, y, viaDiameter].every(Number.isFinite) || viaDiameter <= 0 || !validSpan) {
+      unknown('incomplete_via', 'VIA', body, lno);
+      continue;
+    }
     let layers = copperLayers;
     if (copperLayers.includes(startLayerId) && copperLayers.includes(endLayerId) && startLayerId !== endLayerId) {
       const a = depth(startLayerId), b = depth(endLayerId);
@@ -464,8 +487,8 @@ function parseBoard(text, label) {
     }
     vias.push({
       x, y,
-      diameter: Number.isFinite(viaDiameter) ? viaDiameter : (Number.isFinite(holeDiameter) ? holeDiameter + 8 : 20),
-      holeDiameter: Number.isFinite(holeDiameter) ? holeDiameter : 10,
+      diameter: viaDiameter,
+      holeDiameter: Number.isFinite(holeDiameter) && holeDiameter > 0 ? holeDiameter : null,
       viaType: viaType || 'NORMAL',
       net: net || '',
       layers,
