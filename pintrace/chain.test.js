@@ -10,6 +10,8 @@ const net = (...blocks) => blocks.map(([n, ...pins]) => '(\n' + n + '\n' + pins.
 test('an existing single-pin branch round-trips and cannot be removed or renamed silently',()=>{
   const fixture=name=>parse(net(['A','J1-1','R1-1'],['B','R1-2','U1-1','R2-1'],[name,'R2-2']));
   const old=fixture('SPARE');
+  const strong=freezeContract(old,{protect:'J1',requireCopper:true});
+  assert.deepEqual(verifyContract(strong,old).requiredCopperNets,['A','B']);
   const lock=JSON.parse(JSON.stringify(freezeContract(old,{protect:'J1'})));
   const branch=lock.pins[0].chains.find(c=>c.terminal==='single-pin');
   assert.equal(branch.to,'R2-2');

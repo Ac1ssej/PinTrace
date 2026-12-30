@@ -124,6 +124,38 @@ function baseFixture() {
   return { pads, tracks, pcb, net, contract, intent };
 }
 
+test('verify checks every frozen copper hop and joint reports each downstream break only once',()=>{
+  const groups=[['J1-1','R1-1'],['R1-2','FB1-1'],['FB1-2','U1-1'],['J3-1','U3-1']];
+  const names=['DATA','MID','END','OTHER'];
+  const pads=groups.flatMap((pair,i)=>pair.map((pin,j)=>({pin,x:100+i*250+j*150,y:200,net:names[i]})));
+  const net=makeNetlist(Object.fromEntries(names.map((n,i)=>[n,groups[i]])));
+  const board=cut=>makeBoard({pads,tracks:names.map((name,i)=>({
+    net:name,x1:100+i*250,y1:200,x2:250+i*250-(i===cut?75:0),y2:200,w:8
+  }))});
+  const base=PinTrace.parse(board(),'base');
+  const lock=opts=>ChainEngine.freezeContract(base,{protect:'J1',requireCopper:true,...opts});
+  const check=(c,b)=>ChainEngine.verifyContract(c,PinTrace.parse(b,'current'));
+  for(const contract of [lock(),lock({requireCopper:false})]){
+    assert.deepEqual(check(contract,board()).requiredCopperNets,['DATA','END','MID']);
+    for(let cut=0;cut<3;cut++){
+      const raw=board(cut);
+      const standalone=check(contract,raw);
+      assert.equal(ChainEngine.verificationExitCode(standalone),5);
+      assert.deepEqual(standalone.violations.map(v=>[v.code,v.net]),[['PHYSICAL_OPEN_CIRCUIT',names[cut]]]);
+      const joint=JointReview.review(contract,net,raw);
+      assert.equal(joint.exitCode,5);
+      assert.deepEqual(joint.issues.map(v=>[v.code,v.net]),[['PHYSICAL_OPEN_CIRCUIT',names[cut]]]);
+    }
+    assert.equal(check(contract,board(3)).passed,true);
+    assert.equal(JointReview.review(contract,net,board(3)).exitCode,5);
+  }
+  assert.deepEqual(check(lock({maxHops:1}),board()).requiredCopperNets,['DATA','MID']);
+  assert.deepEqual(check(lock({checkSeriesChains:false}),board()).requiredCopperNets,['DATA']);
+  const renamed=check(lock({allow:{renameNets:[{from:'DATA',to:'NEW'}]}}),board(2).replaceAll('DATA','NEW'));
+  assert.deepEqual(renamed.requiredCopperNets,['END','MID','NEW']);
+  assert.equal(ChainEngine.verificationExitCode(renamed),5);
+});
+
 test('Baseline clean board with locked NC pads passes and is pure JSON', () => {
   const { pcb, net, contract } = baseFixture();
   const res = JointReview.review(contract, net, pcb);
@@ -320,6 +352,10 @@ test('downstream net drift locates the series exit pad and never asserts a chang
   }
   const targets=require('./editor').locations({board},report);
   assert.deepEqual(targets.map(t=>[t.kind,t.pin]),[['pad','R1-2'],['trace','R1-2']]);
+  const cut=board.text.replace('"endX":600','"endX":510');
+  const result=ChainEngine.verifyContract(contract,PinTrace.parse(cut,'renamed and cut'));
+  assert.equal(ChainEngine.verificationExitCode(result),5);
+  assert.ok(result.violations.some(v=>v.code==='PHYSICAL_OPEN_CIRCUIT' && v.net==='OTHER'));
 });
 
 test('Physical copper faults (open on protected or unprotected net, short, pad conflict) return exit 5', () => {

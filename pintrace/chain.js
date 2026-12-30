@@ -207,6 +207,23 @@ const ChainEngine = (() => {
     return { addPins, removePins, renameNets, allowPinMoves };
   }
 
+  // Compute continuity from the original route. A broken candidate can no
+  // longer tell us which networks it was supposed to keep connected.
+  function continuityNets(pins, checks) {
+    const nets = new Set(pins.map(p=>p.net).filter(Boolean));
+    if (checks.checkSeriesChains === false) return nets;
+    for (const spec of pins) for (const route of spec.chains || []) {
+      const steps=route.steps || [];
+      for (const [i,step] of steps.entries()) {
+        // A lone final pin has no second pad to reach. All upstream hops
+        // are still required. Its presence and name are checked logically.
+        if (route.terminal==='single-pin' && i===steps.length-1) continue;
+        if (step.to) nets.add(step.to);
+      }
+    }
+    return nets;
+  }
+
   function freezeContract(parsed, options = {}) {
     const maxHops = hopLimit(options.maxHops);
     const byComp = buildComponentIndex(parsed);
@@ -242,7 +259,8 @@ const ChainEngine = (() => {
 
     const networks = new Set(pinSpecs.map(s => s.net).filter(Boolean));
     if (!checks.requireCopper && parsed.layout?.copper) {
-      const kept=parsed.layout.copper.connectedNetNames.filter(n=>networks.has(n));
+      const scope=continuityNets(pinSpecs,checks);
+      const kept=parsed.layout.copper.connectedNetNames.filter(n=>scope.has(n));
       checks.retainConnected=kept;
     }
     const seen = new Set();
@@ -457,6 +475,10 @@ const ChainEngine = (() => {
     // Physical copper verification when PCB geometry is present
     const indeterminate = [];
     const copper = candidateParsed.layout?.copper;
+    const requiredCopperNets=[...new Set(Array.from(
+      checks.requireCopper ? continuityNets(contract.pins,checks) : (checks.retainConnected || []),
+      expectedNetName
+    ))].sort(order);
     if (checks.minWidthMil !== undefined) {
       const observed=new Set();
       const minimum=checks.minWidthMil;
@@ -497,7 +519,6 @@ const ChainEngine = (() => {
         }
       }
       if (checks.requireCopper || checks.retainConnected?.length) {
-        const required=checks.requireCopper ? protectedNetsChecked : checks.retainConnected.map(expectedNetName);
         if (!protectedNetsChecked.size) indeterminate.push({code:'NO_CONNECTED_TARGET'});
         for (const spec of contract.pins) {
           if (spec.unconnected && candidateParsed.unconnected.has(spec.pin) && !candidateParsed.layout.byPin?.get(spec.pin)?.length)
@@ -509,7 +530,19 @@ const ChainEngine = (() => {
           const openByNet = new Map(copper.opens.map(o => [o.net, o]));
           const indetByNet = new Map(copper.indeterminate.map(o => [o.net, o]));
           const connected = new Set(copper.connectedNetNames);
-          for (const net of required) {
+          // An unchanged path with an unauthorized name still fails logically.
+          // Inspect its actual copper too, without reporting a vanished label
+          // as a second, unrelated lack of multipin evidence.
+          const required = new Set(requiredCopperNets);
+          const inspectNets = new Set(required);
+          const replaced = new Set();
+          for (const v of violations) {
+            if (v.code !== 'SIGNAL_CHAIN_NET_CHANGED' || !required.has(v.expected)) continue;
+            inspectNets.add(v.actual);
+            if (!candidateParsed.nets.has(v.expected)) replaced.add(v.expected);
+          }
+          for (const net of inspectNets) {
+            if (replaced.has(net)) continue;
             if (openByNet.has(net)) {
               violations.push({ code: 'PHYSICAL_OPEN_CIRCUIT', ...openByNet.get(net) });
             } else if (indetByNet.has(net)) {
@@ -538,6 +571,7 @@ const ChainEngine = (() => {
     return {
       schema: 'pintrace.verification/v1',
       contractFingerprint: contract.fingerprint || null,
+      requiredCopperNets,
       verdict,
       passed: verdict === 'PASS',
       summary: {

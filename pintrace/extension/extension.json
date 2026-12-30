@@ -3,7 +3,7 @@
   "uuid": "f0cb089489324c6e94d5ac2c08989171",
   "displayName": "PinTrace",
   "description": "按改前契约联合复核原理图和 PCB，定位问题焊盘与走线",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "publisher": "Ac1ssej",
   "engines": {
     "eda": "^4.1.128"

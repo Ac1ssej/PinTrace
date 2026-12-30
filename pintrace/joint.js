@@ -343,7 +343,9 @@ const JointReview = (() => {
     }
 
     // 1. Validate historical contract on PCB first (validates fingerprint, schema, literal targets, physical checks)
-    const pcbVerification = chains.verifyContract(contract, pcbParsed);
+    // The standalone scope is narrower than joint's whole-board coverage.
+    // Keep the archived joint/v1 report shape and the board-wide check below.
+    const {requiredCopperNets: _standaloneScope, ...pcbVerification} = chains.verifyContract(contract, pcbParsed);
     // 2. Validate historical contract logically on schematic (same unmodified contract; filter only Protel2-inherent NC/geometry noise)
     const rawSchematicVerification = chains.verifyContract(contract, schParsed);
     const schematicVerification = projectSchematicVerification(contract, rawSchematicVerification);
