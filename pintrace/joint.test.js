@@ -58,6 +58,49 @@ function makeNetlist(nets) {
     .join('\n') + '\n';
 }
 
+test('an unapproved downstream resistor remains visible with an NC, a named lone pin or a load',()=>{
+  function make(mode){
+    const pads=[],tracks=[],nets={};
+    function pad(pin,net,x,y=150){
+      pads.push({pin,net,x,y});
+      if(net)(nets[net]??=[]).push(pin);
+    }
+    function line(net,x1,x2,y1=150,y2=150){tracks.push({net,x1,x2,y1,y2,w:8});}
+    pad('P1-1','SDA_EXT',100);pad('R1-1','SDA_EXT',400);
+    pad('R1-2','SDA_MCU',500);pad('P2-1','SDA_MCU',950);
+    line('SDA_EXT',100,400);line('SDA_MCU',500,950);
+    if(mode!=='base')pad('TP1-1','SDA_EXT',200);
+    if(!['base','planned'].includes(mode)){
+      pad('R3-1','SDA_MCU',650,250);
+      line('SDA_MCU',650,650,150,250);
+      pad('R3-2',mode==='nc'?'':'SPARE',650,350);
+      if(mode==='load'){
+        pad('J3-1','SPARE',850,350);
+        line('SPARE',650,850,350,350);
+      }
+    }
+    return [makeNetlist(nets),makeBoard({pads,tracks})];
+  }
+  const contract=ChainEngine.freezeContract(PinTrace.parse(make('base')[1],'base'),
+    {protect:'P1',allow:'TP1-1=SDA_EXT',requireCopper:true});
+  for(const mode of ['planned','nc','single','load']){
+    const result=JointReview.review(contract,...make(mode));
+    assert.equal(result.summary.logicalAligned,true);
+    assert.equal(result.pcb.inspectExitCode,0);
+    assert.equal(result.exitCode,mode==='planned'?0:4);
+    if(mode==='planned')continue;
+    assert.deepEqual(result.issues.map(i=>i.side).sort(),['pcb','schematic']);
+    for(const issue of result.issues){
+      assert.equal(issue.pin,'P1-1');
+      assert.match(issue.message,/R1-1 → R1-2 → R3-1/);
+      if(mode==='single'){
+        assert.match(issue.message,/R3-1 → R3-2（单引脚网 SPARE）/);
+        assert.equal(issue.retargeted[0].terminal,'single-pin');
+      }
+    }
+  }
+});
+
 function baseFixture() {
   const pads = [
     { pin: 'J1-1', net: '', x: 100, y: 100, through: true },

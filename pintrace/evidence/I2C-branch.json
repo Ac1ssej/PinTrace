@@ -1,0 +1,25 @@
+{
+  "version": "4.1.128",
+  "drc": {
+    "state": "passed",
+    "totalCount": 0,
+    "failedItems": 0,
+    "types": []
+  },
+  "ratlines": 0,
+  "hasMore": false,
+  "stage": "branch",
+  "contractFingerprint": "91fd3a5a",
+  "projectSHA256": "e19d64b6b903f071c849655c1a1487c618d73f12ddb2f99f50d70a31a50dbdaf",
+  "parentBoardSHA256": "9b8f047065f83c39c59e5f90a4d7d5a42d9b1001929f32435b553f5e3615accd",
+  "netSHA256": "984ac008898bb90decc2a1201725788b7e132388e4bb94c93e4562104f08762d",
+  "boardSHA256": "43316eee2837bf57e4b9ac97fbc253c70c5323bc83a3f7b24618bc3a79f3a37f",
+  "sheetSHA256": "1794b54df12428da69994063fc564010ad6114d2029ee63e5f42836a9580ae0f",
+  "nativeSHA256": "5b9576f4e953a8d36a561fa890214b5d7fa96b095d354bc8d1a22a6ccc126a2a",
+  "exitCode": 4,
+  "logicalAligned": true,
+  "issues": [
+    "原理图引脚 P1-1（SDA_EXT）信号路径变化，出现新路径 R1-1 → R1-2 → R3-1 → R3-2（单引脚网 SPARE）",
+    "PCB引脚 P1-1（SDA_EXT）信号路径变化，出现新路径 R1-1 → R1-2 → R3-1 → R3-2（单引脚网 SPARE）"
+  ]
+}

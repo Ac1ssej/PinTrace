@@ -109,6 +109,19 @@ test('reject stale projects, sheets, copper and footprint edits before navigatio
     assert.deepEqual(state.selected,[]);
   }
 });
+test('selection must identify a single trace even where two layers have the same midpoint',async()=>{
+  const {eda,state}=fixture();
+  const snap=await capture(eda);
+  const [rx,tx]=locations(snap,review(snap,state.contract)).filter(t=>t.kind==='trace');
+  assert.deepEqual([rx.x,rx.y],[tx.x,tx.y]);
+  assert.notEqual(rx.layer,tx.layer);
+  for(const ids of [[rx.id,tx.id],[tx.id,rx.id],[tx.id],[rx.id,rx.id],null]){
+    eda.pcb_SelectControl.getAllSelectedPrimitives_PrimitiveId=()=>ids;
+    await assert.rejects(locate(eda,snap,rx),/唯一定位/);
+  }
+  eda.pcb_SelectControl.getAllSelectedPrimitives_PrimitiveId=()=>[rx.id];
+  assert.equal((await locate(eda,snap,rx)).confirmed,true);
+});
 test('reject selection success without readback and ambiguous pad identity',async()=>{
   const {eda,state}=fixture();
   const snap=await capture(eda),target=locations(snap,review(snap,state.contract))[0];

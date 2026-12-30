@@ -82,6 +82,12 @@ const ChainEngine = (() => {
 
     const endpoints = [];
     const seenEndpoint = new Set();
+    function record(pin,net,via,steps,terminal){
+      const key=JSON.stringify([pin,steps]);
+      if(seenEndpoint.has(key))return;
+      seenEndpoint.add(key);
+      endpoints.push({pin,net,via,...(steps.length?{steps}:{}),...(terminal?{terminal}:{})});
+    }
     const queue = [{ net: startNet, fromPin: startPin, via: [], steps: [], visitedComps: new Set([startPin.split('-')[0]]), visitedNets: new Set([startNet]) }];
 
     while (queue.length) {
@@ -98,7 +104,15 @@ const ChainEngine = (() => {
         if (pt && cur.via.length < maxHops) {
           const otherPin = pt.pins[0] === peer ? pt.pins[1] : pt.pins[0];
           const nextNet = parsed.pins.get(otherPin);
-          if (nextNet && !cur.visitedNets.has(nextNet)) {
+          const via=[...cur.via,ref];
+          const steps=[...cur.steps,{entry:peer,exit:otherPin,from:cur.net,to:nextNet}];
+          // Even with no next peer, the branch consumes a pin on the
+          // protected path. Keep both pins of the last component as evidence.
+          if (parsed.nets.get(nextNet)?.length===1) {
+            record(otherPin,nextNet,via,steps,'single-pin');
+          } else if (cur.visitedNets.has(nextNet)) {
+            record(otherPin,nextNet,via,steps,'loop');
+          } else {
             const nextVisitedComps = new Set(cur.visitedComps);
             nextVisitedComps.add(ref);
             const nextVisitedNets = new Set(cur.visitedNets);
@@ -106,19 +120,14 @@ const ChainEngine = (() => {
             queue.push({
               net: nextNet,
               fromPin: otherPin,
-              via: [...cur.via, ref],
-              steps: [...cur.steps, {entry:peer, exit:otherPin, from:cur.net, to:nextNet}],
+              via,steps,
               visitedComps: nextVisitedComps,
               visitedNets: nextVisitedNets
             });
           }
           continue;
         }
-        const ek = JSON.stringify([peer,cur.steps]);
-        if (!seenEndpoint.has(ek)) {
-          seenEndpoint.add(ek);
-          endpoints.push({ pin: peer, net: cur.net, via: cur.via, ...(cur.steps.length ? {steps:cur.steps} : {}) });
-        }
+        record(peer,cur.net,cur.via,cur.steps);
       }
     }
 
@@ -226,7 +235,8 @@ const ChainEngine = (() => {
         unconnected: Boolean(trace.unconnected),
         isPower: Boolean(trace.isPower),
         peers,
-        chains: trace.endpoints.map(e => ({ to: e.pin, via: e.via, endNet: e.net, ...(e.steps ? {steps:e.steps} : {}) }))
+        chains: trace.endpoints.map(e => ({ to: e.pin, via: e.via, endNet: e.net,
+          ...(e.steps ? {steps:e.steps} : {}), ...(e.terminal ? {terminal:e.terminal} : {}) }))
       });
     }
 
@@ -391,7 +401,7 @@ const ChainEngine = (() => {
         const pathKey = (endpoint, path) => {
           if (path.via.length && path.steps?.length !== path.via.length)
             throw Error('旧契约缺少串联引脚信息，请从改前基准重新冻结契约');
-          return JSON.stringify([endpoint,path.via,path.steps?.map(s=>[s.entry,s.exit])]);
+          return JSON.stringify([endpoint,path.via,path.steps?.map(s=>[s.entry,s.exit]),path.terminal]);
         };
         const currentKey = e => pathKey(e.pin,e);
         const expectedKey = c => pathKey(c.to,c);

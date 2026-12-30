@@ -190,8 +190,9 @@ const PinTraceEditor=(()=>{
     const {x,y,id}=target,margin=Math.max(110,(target.span||0)*0.65);
     const view=await eda.pcb_Document.navigateToRegion(x-margin,x+margin,y+margin,y-margin);
     const sel=eda.pcb_SelectControl;
-    if(!view||!await sel.doSelectPrimitives([id])||!(await sel.getAllSelectedPrimitives_PrimitiveId()).includes(id))
-      throw Error('编辑器未确认定位，请按坐标手动核对');
+    const ids=view&&await sel.doSelectPrimitives([id])&&await sel.getAllSelectedPrimitives_PrimitiveId();
+    if(!Array.isArray(ids)||ids.length!==1||ids[0]!==id)
+      throw Error('编辑器未确认唯一定位，请按图层和坐标手动核对');
     await check(eda,ctx,ctx.pcb);
     return {...target,confirmed:true};
   }

@@ -1,5 +1,5 @@
 {
-  "schema": "pintrace.second-loop/v1",
+  "schema": "pintrace.second-loop/v2",
   "project": "I2C_Series_Bus",
   "intent": "保护 P1，允许在 SDA_EXT 上新增 TP1-1，要求物理铜连通",
   "contractFingerprint": "91fd3a5a",
@@ -10,6 +10,11 @@
       "key": "baseline",
       "previous": null,
       "version": "4.1.128",
+      "docs": {
+        "schUuid": "9211138319a437ce",
+        "pageUuid": "7581a5ef5f7b7297",
+        "pcbUuid": "93d5a3ee0932cd2a"
+      },
       "drc": {
         "state": "passed",
         "totalCount": 0,
@@ -42,15 +47,21 @@
         "P1-3": "GND",
         "P1-4": null
       },
-      "projectSHA256": "8a9e6858e428dfb606a0712a3167afab0bfac835e2563ae6d88066a582d3fed7",
-      "sheetSHA256": "35bca93a166f5afc3a4a9449eed25cdb9028de7331135f41102245bd2662cf79",
-      "boardSHA256": "0fb36e597313286ad4ab4421bfb14a1f07ae86dc1061003f0d38d979556d701b",
-      "netSHA256": "4c818b5c62ded2d8f92e859e4bd859b22ebadf5f76fb46517ede4077f1d90413"
+      "projectSHA256": "70963937bbb7f39d7c36516da2b5f891673430e1c5e6c49571dbe24e02ca1d26",
+      "sheetSHA256": "08c5a5dd3b3e0d2e27c75b766f04575fd3ca000d470ab91a241b996bcfa42d75",
+      "boardSHA256": "2adf140e2e234f42e13712d65e7bb7ffd3d9b884753a53c1b6aaf2b735296cf6",
+      "netSHA256": "4c818b5c62ded2d8f92e859e4bd859b22ebadf5f76fb46517ede4077f1d90413",
+      "nativeSHA256": "cefbc85cf7a792d2405b848de7e651b694ec5f05fb3c9c5ee8237d1bc759b9e4"
     },
     {
       "key": "planned",
       "previous": "baseline",
       "version": "4.1.128",
+      "docs": {
+        "schUuid": "9211138319a437ce",
+        "pageUuid": "7581a5ef5f7b7297",
+        "pcbUuid": "93d5a3ee0932cd2a"
+      },
       "drc": {
         "state": "passed",
         "totalCount": 0,
@@ -89,15 +100,21 @@
         "P1-3": "GND",
         "P1-4": null
       },
-      "projectSHA256": "2776c579eb3e97e7a15735610c8e594e4eb39e1750f342d9ca10d2d6f97f9ee5",
-      "sheetSHA256": "a286e883a0ab99c4ea5ad666fe1b6bf81069bded0ffb2808be878fae3c46065d",
-      "boardSHA256": "0ff4aedb25381a25c04df024c2cbbe3656481a00b84849e28942c19cfc7dbdc9",
-      "netSHA256": "5b1ef48744070808b98872e92b4927014d01100c8af5d6d7cb12ad47a49caa2f"
+      "projectSHA256": "8511e2077f011837a02d450db61e7dfe1211d59c24062b5c74ead093602fbed4",
+      "sheetSHA256": "1e6bcc45a4e522f8e0cdb1dae922f8ef94322d6d2454beaccd7168a743fc6a08",
+      "boardSHA256": "9b8f047065f83c39c59e5f90a4d7d5a42d9b1001929f32435b553f5e3615accd",
+      "netSHA256": "5b1ef48744070808b98872e92b4927014d01100c8af5d6d7cb12ad47a49caa2f",
+      "nativeSHA256": "421bd1f086085b49a81ad0fc59e56dd941f96864d8bb8adab2933a3728411fc7"
     },
     {
       "key": "fault",
       "previous": "planned",
       "version": "4.1.128",
+      "docs": {
+        "schUuid": "9211138319a437ce",
+        "pageUuid": "7581a5ef5f7b7297",
+        "pcbUuid": "93d5a3ee0932cd2a"
+      },
       "drc": {
         "state": "passed",
         "totalCount": 0,
@@ -166,15 +183,21 @@
         "P1-3": "GND",
         "P1-4": null
       },
-      "projectSHA256": "ef7374968f5c3bfcb6d97ebc813a51c3a07f0cce4c0cbed8220223eed1e3b734",
-      "sheetSHA256": "db554c5da44f8eb0afab484f42f086014e98747c44c2a084afc2f0e1955017d8",
-      "boardSHA256": "41fae775a8eaf32f34aa143827e1d9fd78ce02dd30176c0236e402754e6fa103",
-      "netSHA256": "5c27ab092176fad4d2e6f14f4d407971e8b11a6ccd8eafb0f9659c6fd28155d4"
+      "projectSHA256": "8367ed7d3adbc8b722a2916563177748b840aded16dd73e5c5d2d020b3fd4001",
+      "sheetSHA256": "b76c759e4e67ac36c835e5e31b72c496a4e82a90f057c80ea5fc5e2fe84981a1",
+      "boardSHA256": "be108f4e8c03defc2b1da9a72a592cd03feb270a5ca6b70856ce5122c3f528dc",
+      "netSHA256": "5c27ab092176fad4d2e6f14f4d407971e8b11a6ccd8eafb0f9659c6fd28155d4",
+      "nativeSHA256": "2b8a1d1be39409b9ed2c0ed659c2325cd2002a6365c6332a3aa4c02366529c30"
     },
     {
       "key": "repaired",
       "previous": "fault",
       "version": "4.1.128",
+      "docs": {
+        "schUuid": "9211138319a437ce",
+        "pageUuid": "7581a5ef5f7b7297",
+        "pcbUuid": "93d5a3ee0932cd2a"
+      },
       "drc": {
         "state": "passed",
         "totalCount": 0,
@@ -213,10 +236,11 @@
         "P1-3": "GND",
         "P1-4": null
       },
-      "projectSHA256": "bf77972caf02080c21220e10dde968f10c59d85092c47cc3b4edd5fb5ee5e9e6",
-      "sheetSHA256": "091889c89e37731d57b8dc09d82132631713e4d6c4b3a855f3c4205d3412ec5e",
-      "boardSHA256": "322ddcf55378c2c8ff0278a746ddde2abccd709838b854fe026339e3158f6048",
-      "netSHA256": "38ef6bf870e75ad9dab2366e29d98de655e321cb763bac02413dbbbccbc338f1"
+      "projectSHA256": "328d64d1d1f0dfab7c0fc4202c96ae692bb818a5144710e6cc400272c496050e",
+      "sheetSHA256": "4a907d8e94b34ed6618038893aa476674b122bbabeb6bc81f7c2faaea823e8b3",
+      "boardSHA256": "6f3c05efc2ba473340cc666458342200ab19f4f64d98a4b136f80d6bacdd9a3a",
+      "netSHA256": "38ef6bf870e75ad9dab2366e29d98de655e321cb763bac02413dbbbccbc338f1",
+      "nativeSHA256": "063ed8310a81cef6517bba874afc9a194b836375027427a604237b2422864cb5"
     }
   ]
 }

@@ -124,7 +124,12 @@ const JointReview = (() => {
         return `${sideLabel}引脚 ${v.pin} 的串联路径在 ${v.at} 处网名不符，期望 ${v.expected}，实际 ${v.actual}`;
       case 'SIGNAL_CHAIN_RETARGETED':
       case 'SIGNAL_CHAIN_BROKEN': {
-        const path=(e,end)=>[...(e.steps||[]).flatMap(s=>[s.entry,s.exit]),end].join(' → ');
+        const path=(e,end)=>{
+          const pins=(e.steps||[]).flatMap(s=>[s.entry,s.exit]);
+          if(pins[pins.length-1]!==end)pins.push(end);
+          const label=e.terminal==='single-pin'?'单引脚网':'回到已访问网络';
+          return pins.join(' → ')+(e.terminal?'（'+label+' '+(e.endNet??e.net)+'）':'');
+        };
         const parts=[];
         if(v.broken?.length)parts.push('缺少原路径 '+v.broken.map(c=>path(c,c.to)).join('、'));
         if(v.retargeted?.length)parts.push('出现新路径 '+v.retargeted.map(e=>path(e,e.pin)).join('、'));

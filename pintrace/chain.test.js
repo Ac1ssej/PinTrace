@@ -7,6 +7,30 @@ const { compileIntent } = require('./intent');
 
 const net = (...blocks) => blocks.map(([n, ...pins]) => '(\n' + n + '\n' + pins.join('\n') + '\n)').join('\n');
 
+test('an existing single-pin branch round-trips and cannot be removed or renamed silently',()=>{
+  const fixture=name=>parse(net(['A','J1-1','R1-1'],['B','R1-2','U1-1','R2-1'],[name,'R2-2']));
+  const old=fixture('SPARE');
+  const lock=JSON.parse(JSON.stringify(freezeContract(old,{protect:'J1'})));
+  const branch=lock.pins[0].chains.find(c=>c.terminal==='single-pin');
+  assert.equal(branch.to,'R2-2');
+  assert.equal(branch.endNet,'SPARE');
+  assert.equal(verifyContract(lock,old).passed,true);
+  const renamed=verifyContract(lock,fixture('FUTURE'));
+  assert.deepEqual(renamed.violations.map(v=>[v.code,v.at]),[['SIGNAL_CHAIN_NET_CHANGED','R2-2']]);
+  const removed=parse(net(['A','J1-1','R1-1'],['B','R1-2','U1-1']));
+  assert.equal(verifyContract(lock,removed).violations[0].broken[0].to,'R2-2');
+});
+
+test('downstream branches that return to an earlier net remain visible without recursively following the loop',()=>{
+  const fixture=loop=>parse(net(['A','J1-1','R1-1'],['B','R1-2','R2-1',...(loop?['R3-2']:[])],
+    ['C','R2-2','U1-1',...(loop?['R3-1']:[])]));
+  const candidate=fixture(true);
+  const endpoints=traceTargets(candidate,'J1').chains[0].endpoints;
+  assert.ok(endpoints.some(e=>e.terminal==='loop'&&e.pin==='R3-2'&&e.net==='B'));
+  assert.equal(verifyContract(freezeContract(fixture(false),{protect:'J1'}),candidate).passed,false);
+  assert.equal(verifyContract(freezeContract(candidate,{protect:'J1'}),candidate).passed,true);
+});
+
 // Realistic board with USB connector -> 22R series resistors (R1, R2) -> ferrite bead (FB1) -> MCU (U1)
 const usbBoard = net(
   ['USB_DM_EXT', 'USB1-5', 'R1-1'],
