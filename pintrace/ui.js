@@ -44,7 +44,7 @@ function showRevision(root,r){
   if(demo){
     const bar=element(wrap,'div',undefined,'review-demo');
     element(bar,'strong','基准板已有一处铜桥');
-    for(const [mode,name] of [['split','等价分段'],['cut','切断 TX'],['bridge','新增铜桥']]){
+    for(const [mode,name] of [['split','等价分段'],['cut','切断 TX'],['bridge','新增铜桥'],['extend','延伸旧铜桥']]){
       const btn=element(bar,'button',name);
       btn.setAttribute('aria-pressed',String(mode===revisionMode));
       btn.onclick=()=>{
@@ -56,6 +56,8 @@ function showRevision(root,r){
       };
     }
   }
+  if(demo&&revisionMode==='extend')
+    element(wrap,'p','第二条跨线和旧铜桥连成一片。整板仍只记一对 TX / RX 接触，但桥形已变，请核对第 77–79 行。','meta');
   const grid=element(wrap,'div',undefined,'review-grid');
   const box=(title,detail,cls)=>{
     const card=element(grid,'div',undefined,cls);
@@ -65,6 +67,7 @@ function showRevision(root,r){
   const added=c.change==='NEW_ALERTS',unknown=c.change==='INDETERMINATE';
   const reasons={topology_changed:'网络拆分或合并等变化',unclassified_opens:'存在无法归类的断路',
     pad_conflicts:'焊盘冲突需单独核对',one_or_both_unrouted:'缺少走线',
+    missing_board_geometry:'基准网表没有铜层几何信息',short_list_truncated:'接触记录超出上限',
     baseline_unsupported:'基准有未建模图元',candidate_unsupported:'新版有未建模图元',
     baseline_indeterminate:'基准连通性未定',candidate_indeterminate:'新版连通性未定'};
   const note=c.reasons.map(reason=>reasons[reason]||reason).join('、');
@@ -75,13 +78,14 @@ function showRevision(root,r){
     c.removedShorts===null?'缺少可比基准':'未再匹配 '+c.removedShorts+'　恢复连通 '+c.resolvedOpens+' 网',c.existingShorts?'unclear':'');
   const b=c.candidate;
   box('新版整板 · '+({0:'模型未见异常',3:'证据不足',5:'有物理告警'})[b.inspectExitCode],
-    '断路 '+b.opens+'　疑似接触 '+b.shorts+'　冲突焊盘 '+b.padConflicts,
+    '断路 '+b.opens+'　疑似接触 '+b.shorts+(r.evidence[1].copper.summary.shortsTruncated?'+':'')+'　冲突焊盘 '+b.padConflicts,
     b.inspectExitCode===5?'risk':b.inspectExitCode===3?'unclear':'');
   if(c.existingShorts){
     const details=element(wrap,'details');
     element(details,'summary','核对 '+c.existingShorts+' 处既有接触 · 仍参与严格契约检查');
     for(const x of r.copperDiff.existingShorts.slice(0,100))
-      element(details,'p',x.nets.join(' × ')+'　L'+x.layer+' · ('+x.x+', '+x.y+') mil · 新版行 '+x.lines.join('/'),'meta');
+      element(details,'p',x.nets.join(' × ')+'　L'+x.layer+' · ('+x.x+', '+x.y+') mil · 新版行 '+x.lines.join('/')+
+        (x.floating?' · 桥接记录行 '+x.bridge.lines.join('/') : ''),'meta');
     if(c.existingShorts>100)element(details,'p','仅显示前 100 项，完整记录见导出 JSON。');
   }
   root.prepend(wrap);
@@ -129,7 +133,7 @@ function render(rulesOnly=false){
         return [x.pin||x.net,x.code+' · '+(x.expected??'未连接')+' → '+(x.actual??'未连接')];
       };
       // With comparable copper the contact lists below already separate old and new.
-      section('契约违规',v.violations.filter(x=>x.code!=='FOREIGN_COPPER_SHORT'||!r.copperDiff?.comparable),explain,'priority');
+      section('契约违规',v.violations.filter(x=>x.code!=='FOREIGN_COPPER_SHORT'),explain,'priority');
       section('缺少物理连通证据',v.indeterminate.filter(x=>x.code!=='UNSUPPORTED_COPPER'),x=>[x.pin||x.net||'实铜检查',
         ({NO_WIDTH_EVIDENCE:'未找到可核对线宽的走线记录。',NO_BOARD_GEOMETRY:'网表不含板图，请提供已布线的 .epcb2 文件。',UNROUTED_BOARD:'未检测到布线记录。',
           NO_CONNECTED_TARGET:'目标没有可核对连通性的网络。',NC_PAD_UNLOCATED:'无法定位空网焊盘。',
@@ -159,16 +163,25 @@ function render(rulesOnly=false){
         (reasons[x.reason]||x.reason)+' · '+x.type+' · 第 '+x.line+' 行'],'priority');
     }
     const conflicts=r.evidence[1]?.conflicts||[];
-    const newOpens=r.copperDiff?.comparable ? r.copperDiff.newlyOpened : [];
-    const newShorts=r.copperDiff?.comparable ? r.copperDiff.newShorts : [];
-    if(conflicts.length || newOpens.length || newShorts.length){
+    const comparable=r.copperDiff?.comparable;
+    const candidate=r.evidence[1]?.copper;
+    const shownOpens=comparable?r.copperDiff.newlyOpened:(candidate?.opens||[]);
+    const shownShorts=comparable?r.copperDiff.newShorts:(candidate?.shorts||[]);
+    if(r.evidence[0]?.copper?.summary.shortsTruncated && !r.verification && PinTrace.exitCode(r)===3){
+      byId('banner').className='line status unknown';
+      byId('summary').textContent='基准疑似接触超过 200 处，无法完整比较';
+    }
+    if(candidate?.summary.shortsTruncated){
+      byId('banner').className='line status blocked';
+      byId('summary').textContent='新版疑似接触超过 200 处，无法完整比较';
+    }else if(conflicts.length || shownOpens.length || shownShorts.length){
       const state=byId('summary').textContent;
       const msgs=[];
       if(conflicts.length)msgs.push(conflicts.length+' 处焊盘实铜冲突');
-      if(newOpens.length)msgs.push(newOpens.length+' 处新增物理断路');
-      if(newShorts.length)msgs.push(newShorts.length+' 处新增疑似异网接触');
+      if(shownOpens.length)msgs.push(shownOpens.length+(comparable?' 处新增物理断路':' 处新版物理断路'));
+      if(shownShorts.length)msgs.push(shownShorts.length+(comparable?' 处新增疑似异网接触':' 处新版疑似异网接触'));
       byId('summary').textContent='发现 '+msgs.join(' · ');
-      byId('desc').textContent=state+'　/　'+byId('desc').textContent;
+      byId('desc').textContent=(comparable?'':'缺少可比基准，无法判断是否新增。')+state+'　/　'+byId('desc').textContent;
       byId('banner').className='line status blocked';
     }
     if(source.every(s=>s==='demo')){
@@ -191,9 +204,9 @@ function render(rulesOnly=false){
       section('网络拓扑变化 · 无法逐网比较铜连通',d.incomparable,x=>[x.before,
         ({split:'拆分',merge:'合并',removed:'原成员均未找到'})[x.reason]+'　'+x.after.join('、')]);
     }
-    if(newOpens.length)section('新增断路 · 按铜连通分组',newOpens,x=>[x.before===x.net?x.net:x.before+' → '+x.net,
+    if(shownOpens.length)section(comparable?'新增断路 · 按铜连通分组':'新版断路 · 缺少可比基准',shownOpens,x=>[!x.before||x.before===x.net?x.net:x.before+' → '+x.net,
       x.islands.map((items,i)=>'第 '+(i+1)+' 组　'+items.map(p=>p.pin).join('、')).join('\n')],'priority');
-    if(newShorts.length)section('新版新增疑似异网接触',newShorts,x=>[x.nets.join(' × '),
+    if(shownShorts.length)section(comparable?'新版新增疑似异网接触':'新版疑似异网接触 · 缺少可比基准',shownShorts,x=>[x.nets.join(' × '),
       (x.floating?'无网名铜桥 · 桥接记录行 '+x.bridge.lines.join('/')+' · ':'')+
       'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+x.lines.join('/')],'priority');
     section('空网焊盘接触 · 需核对封装及设计意图',conflicts.filter(p=>!p.net),p=>[p.pin,

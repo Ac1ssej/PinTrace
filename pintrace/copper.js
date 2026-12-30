@@ -761,6 +761,41 @@ const CopperEngine = (() => {
     return { find, unite };
   }
 
+  // Compare the whole floating component, not its first observed contact.
+  // Keep the shape out of serialized reports, which already carry source rows.
+  const bridgeShapes=new WeakMap();
+  function bridgeShape(nodes,segs,vias,regions){
+    const shapes=[],strokes=new Map();
+    for(const n of nodes){
+      if(n.type==='via'){
+        const v=vias[n.idx];
+        shapes.push(['via',n.layers,v.x,v.y,v.diameter,v.holeDiameter]);
+      }else if(n.type==='reg'){
+        const rings=regions[n.idx].subpaths.map(p=>JSON.stringify(p.circle||p.pts)).sort();
+        shapes.push([n.kind,n.layers,rings]);
+      }else{
+        const s=segs[n.idx],dx=s.x2-s.x1,dy=s.y2-s.y1;
+        // Project onto the dominant axis, grouping collinear equal-width segments.
+        const vertical=Math.abs(dy)>Math.abs(dx);
+        const [u,v,w]=vertical?[s.y1,s.y2,s.x1]:[s.x1,s.x2,s.y1];
+        const m=u===v?0:(vertical?dx:dy)/(v-u);
+        const key=JSON.stringify([s.kind,s.layer,s.width,vertical,m,w-m*u]);
+        if(!strokes.has(key))strokes.set(key,[]);
+        strokes.get(key).push([Math.min(u,v),Math.max(u,v)]);
+      }
+    }
+    for(const [key,ranges] of strokes){
+      const merged=[];
+      for(const next of ranges.sort((a,b)=>a[0]-b[0])){
+        const tail=merged.at(-1);
+        if(tail&&tail[1]>=next[0])tail[1]=Math.max(tail[1],next[1]);
+        else merged.push(next);
+      }
+      shapes.push([key,merged]);
+    }
+    return JSON.stringify(shapes.map(x=>JSON.stringify(x)).sort());
+  }
+
   function analyzeCopper(data) {
     const {
       points = [],
@@ -883,12 +918,15 @@ const CopperEngine = (() => {
     }
 
     const shorts = [];
+    let shortsTruncated=false;
     const seenShorts = new Set();
     const addShort = (layer, netA, netB, kindA, kindB, lineA, lineB, x, y, extra = null) => {
-      if (shorts.length >= 200) return;
+      if (shortsTruncated) return;
       const pair = netA < netB ? netA + '|' + netB : netB + '|' + netA;
-      const key = layer + '|' + pair + '|' + Math.round(x / 5) + '|' + Math.round(y / 5);
+      const key = layer + '|' + pair + '|' + Math.round(x / 5) + '|' + Math.round(y / 5)
+        + (extra?.floating?'|bridge:'+extra.bridge.lines.join(','):'');
       if (seenShorts.has(key)) return;
+      if (shorts.length >= 200) { shortsTruncated=true; return; }
       seenShorts.add(key);
       const item = {
         layer,
@@ -1505,11 +1543,12 @@ const CopperEngine = (() => {
         const root = fDsu.find(fi);
         let comp = compMap.get(root);
         if (!comp) {
-          comp = { nodes: [], namedByNet: new Map(), ncPads: new Map() };
+          comp = { nodes: [], namedByNet: new Map(), ncPads: new Map(), contacts:new Set() };
           compMap.set(root, comp);
         }
         comp.nodes.push(floatNodes[fi]);
         for (const h of floatNamedHits[fi]) {
+          comp.contacts.add(JSON.stringify([h.layer,h.kind]));
           if (!comp.namedByNet.has(h.net)) comp.namedByNet.set(h.net, h);
         }
         for (const nc of floatNcPadHits[fi]) {
@@ -1524,6 +1563,8 @@ const CopperEngine = (() => {
         const bridgeKinds = [...new Set(comp.nodes.map(n => n.kind))].sort();
         const bridgeLayers = [...new Set(comp.nodes.flatMap(n => n.layers))].sort((a, b) => a - b);
         const bridgeInfo = { kinds: bridgeKinds, lines: bridgeLines, layers: bridgeLayers };
+        if(touchedNets.length>1 || comp.ncPads.size)
+          bridgeShapes.set(bridgeInfo,[bridgeShape(comp.nodes,segs,vias,regions),[...comp.contacts].sort()]);
         const floatKindTags = bridgeKinds.map(k => 'floating:' + k);
 
         // Cross-net bridge between >= 2 distinct named nets
@@ -1710,7 +1751,8 @@ const CopperEngine = (() => {
         indeterminateNets: indeterminateNets.length,
         singlePinNets: singlePinNets.length,
         copperConflicts: copperConflicts.length,
-        foreignShorts: shorts.length
+        foreignShorts: shorts.length,
+        ...(shortsTruncated?{shortsTruncated:true}:{})
       },
       connectedNetNames: connectedNets,
       netMembers: nets,
@@ -1724,6 +1766,9 @@ const CopperEngine = (() => {
 
   function diffCopper(beforeCopper, afterCopper) {
     if (!beforeCopper || !afterCopper) return null;
+    if (beforeCopper.summary?.shortsTruncated || afterCopper.summary?.shortsTruncated) {
+      return { comparable:false, reason:'short_list_truncated', newlyOpened:[], resolvedOpens:[], newShorts:[] };
+    }
     if (!beforeCopper.hasRouting || !afterCopper.hasRouting) {
       return { comparable: false, reason: 'one_or_both_unrouted', newlyOpened: [], resolvedOpens: [], newShorts: [] };
     }
@@ -1761,7 +1806,11 @@ const CopperEngine = (() => {
       if (!excluded.has(net) && afterConn.has(currentName(net))) resolvedOpens.push(currentName(net));
     }
     // Match one contact at a time, independent of source line numbers.
-    const shortKey=(s,names)=>JSON.stringify([s.layer,names.slice().sort(),s.x,s.y,s.kinds.slice().sort()]);
+    const shortKey=(s,names)=>{
+      const shape=s.floating&&bridgeShapes.get(s.bridge);
+      if(shape)return JSON.stringify(['bridge',names.slice().sort(),shape]);
+      return JSON.stringify([s.layer,names.slice().sort(),s.x,s.y,s.kinds.slice().sort()]);
+    };
     const unmatched=new Map(),newShorts=[],existingShorts=[];
     for(const s of beforeCopper.shorts||[]){
       const k=shortKey(s,s.nets.map(currentName));

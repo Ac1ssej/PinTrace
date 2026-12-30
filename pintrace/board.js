@@ -22,11 +22,12 @@ function showBoard(root,review,report){
     if(!notices.has(row.pin))notices.set(row.pin,'连接变化');
   for(const a of report.guard?.accepted||[])if(notices.get(a.pin)!=='焊盘冲突')notices.set(a.pin,'计划新增');
   for(const p of report.evidence[0]?.conflicts||[])if(!notices.has(p.pin))notices.set(p.pin,'基准冲突');
-  for(const net of report.copperDiff?.newlyOpened||[]){
+  const observed=report.evidence[1]?.copper;
+  for(const net of (report.copperDiff?.comparable?report.copperDiff.newlyOpened:observed?.opens)||[]){
     for(const island of net.islands)for(const p of island)if(!notices.has(p.pin))notices.set(p.pin,'断路 · '+net.net);
   }
   const widthIssues=report.verification?.violations.filter(v=>v.code==='TRACE_TOO_NARROW')||[];
-  const bridges=(report.copperDiff?.newShorts||[]).filter(v=>v.floating);
+  const bridges=((report.copperDiff?.comparable?report.copperDiff.newShorts:observed?.shorts)||[]).filter(v=>v.floating);
   const bridgeLines=new Set(bridges.flatMap(v=>v.bridge.lines));
   for(const hit of bridges)for(const net of hit.nets)for(const pin of review.parsed[1].nets.get(net)||[]){
     if(!notices.has(pin))notices.set(pin,'无网名铜桥');

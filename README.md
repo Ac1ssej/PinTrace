@@ -44,9 +44,9 @@
 node pintrace/make-demo.js --revision PinTrace-Review.html
 ```
 
-基准板已有一处无网名铜桥。等价分段没有新增接触，严格契约仍因原告警返回 5。切断 TX 会新增一个断网，再试“新增铜桥”，可观察同一对网络上的第二处接触。展开“既有接触”查看原问题在新版中的位置。
+基准板已有一处无网名铜桥。等价分段没有新增接触，严格契约仍因原告警返回 5。切断 TX 会新增一个断网，再试“新增铜桥”，可观察同一对网络上的第二处接触。选择“延伸旧铜桥”后，第二条跨线和旧桥连为一片，整板的接触对数仍为 1，工具会指出第 77–79 行的几何变化。
 
-比较两份 PCB 时，CLI 和 MCP 的 diff 报告都包含 `copperReview`。其中 `change` 说明断路和疑似接触的增量，`candidate.inspectExitCode` 给出对新版单独执行 inspect 的结果。契约仍由 `verification.verdict` 判定。**NO_NEW_ALERTS 仅说明未检出新增断路或接触，不能作为整板放行依据。** [X86-PC 六例复现及适用范围](pintrace/VALIDATION.md#x86-review)
+当新版是 PCB 时，CLI 和 MCP 的 diff 报告都包含 `copperReview`。其中 `change` 说明断路和疑似接触的增量，`candidate.inspectExitCode` 给出对新版单独执行 inspect 的结果。若基准只有网表或未布线，且新版出现断路或疑似接触，diff 返回 5，增量为 INDETERMINATE，无法归因于本次改版。契约仍由 `verification.verdict` 判定。**NO_NEW_ALERTS 仅说明未检出新增断路或接触，不能作为整板放行依据。** [X86-PC 六例复现及适用范围](pintrace/VALIDATION.md#x86-review)
 
 ## 60 秒试用
 
@@ -165,7 +165,7 @@ node pintrace/agent-check.js
 
 命令启动本地 MCP 服务，完成握手和工具发现，依次执行允许新增、夹带换线、缺少物理证据、线宽低于约定四个案例。预期工具结果码为 0、4、3、4。该自动化测试本身不调用模型。
 
-Gemini Neon High 已按[六组同版复测协议](pintrace/AGENT-TRIAL.md)独立编写客户端，六组 CLI 与 MCP 报告逐字段一致。该记录限于一次脚本调用实验，尚无同版第二厂商的成对结果。
+Gemini Neon High 和 Astra Max 在历史提交 `7069439` 上分别编写本地客户端。[六组同版复测](pintrace/AGENT-TRIAL.md)中，每例的两份 CLI 与两份 MCP 报告逐字段一致。公开摘要和重放脚本可供核对。这项实验仅覆盖该提交的脚本调用，未测试宿主原生安装，也未获得厂商认证。
 
 ## 目标验收表
 

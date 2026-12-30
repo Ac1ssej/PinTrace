@@ -60,14 +60,15 @@ with TemporaryDirectory() as work:
     document.querySelector('.focus-bridge').click();
     check(byId('report').innerText.includes('桥接记录行'),'bridge evidence');
     document.querySelector('[data-case=revision]').click();
-    for(const [index,open,short] of [[0,0,0],[1,1,0],[2,0,1],[0,0,0]]){
+    for(const [index,open,short] of [[0,0,0],[1,1,0],[2,0,1],[3,0,1],[0,0,0]]){
       document.querySelectorAll('.review-demo button')[index].click();
       const c=last.copperReview;
-      check(c.existingShorts===1&&c.newlyOpened===open&&c.newShorts===short,'revision delta');
+      check(c.existingShorts===(index===3?0:1)&&c.newlyOpened===open&&c.newShorts===short,'revision delta');
       check(last.verification.verdict==='FAIL'&&PinTrace.exitCode(last)===5,'strict review');
       check(document.querySelector('.review-grid').innerText.includes('新版整板 · 有物理告警'),'board status');
-      check(document.querySelector('#report details').innerText.includes('既有接触'),'existing contacts');
-      check(titles[0].innerText.includes('既有铜桥')&&titles[1].innerText.includes(['等价分段','切断 TX','新增铜桥'][index]),'revision titles');
+      if(index===3)check(byId('report').innerText.includes('桥接记录行 77/78/79')&&c.candidate.shorts===1,'expanded bridge');
+      else check(document.querySelector('#report details').innerText.includes('既有接触'),'existing contacts');
+      check(titles[0].innerText.includes('既有铜桥')&&titles[1].innerText.includes(['等价分段','切断 TX','新增铜桥','延伸旧铜桥'][index]),'revision titles');
       check(document.querySelector('#loop summary').textContent.includes('原始快照'),'live title intact');
     }
     document.querySelector('[data-case=renamegap]').click();
@@ -96,6 +97,17 @@ with TemporaryDirectory() as work:
     source[1]='file';
     render();
     check(last.moved.length===2,'files');
+    byId('protect').value='';
+    for(const base of ['(\\nTX\\nJ1-3\\nU1-5\\n)\\n(\\nRX\\nJ1-4\\nU1-6\\n)',
+      widthDemo(false).split('\\n').filter(s=>!s.includes('"type":"LINE"')).join('\\n')]){
+      fields[0].value=base;
+      fields[1].value=bridgeDemo();
+      render();
+      check(last&&PinTrace.exitCode(last)===5&&byId('banner').classList.contains('blocked'),'candidate physical fault');
+      check(byId('report').innerText.includes('缺少可比基准')&&byId('report').innerText.includes('桥接记录行'),'candidate detail');
+      check(last.copperReview.newShorts===null,'unknown historical origin');
+      document.querySelector('.focus-bridge').click();
+    }
     for(const width of [375,1100]){
       document.querySelector('main').style.width=width+'px';
       const m=document.querySelector('main');

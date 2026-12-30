@@ -1,0 +1,59 @@
+{
+  "schema": "pintrace.client-trial/v1",
+  "commit": "70694395f5c666bdf502b126f74674d492f5c548",
+  "node": "v24.17.0",
+  "manifestSHA256": "5fc0132819d1ac873cf354cd5bebbb3d8b41f5e705d62c74f4e0055bc2f7abe9",
+  "models": [
+    {
+      "model": "gemini-4-neon",
+      "effort": "high"
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "effort": "max"
+    }
+  ],
+  "transports": [
+    "CLI diff",
+    "MCP stdio pintrace_diff"
+  ],
+  "nativeDRC": false,
+  "cases": [
+    {
+      "id": "A",
+      "exitCode": 0,
+      "verdict": "PASS",
+      "reportSHA256": "ef0cc3cabf6cc25ab7c05626fb512b80ab32ca8ffe59dec73a43cc1716d16cd3"
+    },
+    {
+      "id": "B",
+      "exitCode": 5,
+      "verdict": "FAIL",
+      "reportSHA256": "4b311b1b0a4e58ef985b65bb2333459851f2a802902987610552971dd5908181"
+    },
+    {
+      "id": "C",
+      "exitCode": 3,
+      "verdict": "INDETERMINATE",
+      "reportSHA256": "cc39f0cc71bce3a6c17565551f8b5283225e04513f5c193cade0da0b484c75a6"
+    },
+    {
+      "id": "D",
+      "exitCode": 0,
+      "verdict": "PASS",
+      "reportSHA256": "b37c2d8231e26cfea3ff2fe6230b56f9c20f8dfd03b9420ee116b2a8f8067d8c"
+    },
+    {
+      "id": "E",
+      "exitCode": 4,
+      "verdict": "FAIL",
+      "reportSHA256": "3463f6a6dcbb482a2ab0c8764c9228de850bdebf7a874fc5513af0a5da75f73f"
+    },
+    {
+      "id": "F",
+      "exitCode": 5,
+      "verdict": "FAIL",
+      "reportSHA256": "7f363007069e6308cc9b972e51203bcc8608d20757d3d0cd914a3ca493ac81b6"
+    }
+  ]
+}

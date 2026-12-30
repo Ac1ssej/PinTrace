@@ -123,7 +123,9 @@ const PinTrace = (() => {
     const reasons=[];
     if(!d.comparable)reasons.push(d.reason);
     if(d.incomparable?.length)reasons.push('topology_changed');
+    if(!a && b.summary.shortsTruncated)reasons.push('short_list_truncated');
     for(const [side,c] of [['baseline',a],['candidate',b]]){
+      if(!c)continue;
       if(c.unsupported?.length)reasons.push(side+'_unsupported');
       if(c.indeterminate.length)reasons.push(side+'_indeterminate');
     }
@@ -198,7 +200,8 @@ const PinTrace = (() => {
     });
     const copperDiff = copperEngine && a.layout?.copper && b.layout?.copper
       ? copperEngine.diffCopper(a.layout.copper, b.layout.copper) : null;
-    if(copperDiff)diff.copperReview=summarizeCopper(a.layout.copper,b.layout.copper,copperDiff);
+    if(b.layout?.copper)diff.copperReview=summarizeCopper(a.layout?.copper,b.layout.copper,
+      copperDiff||{comparable:false,reason:'missing_board_geometry',newShorts:[],newlyOpened:[]});
     const run=(options={})=>{
       if(options.intent===undefined) return {...diff,evidence,copperDiff,guard:inspect(a,b,options)};
       const intentSpec=compiler.compileIntent(options.intent);
@@ -219,8 +222,11 @@ const PinTrace = (() => {
   }
   function exitCode(report){
     if(report.evidence[1]?.conflicts.length)return 5;
+    if(!report.copperDiff?.comparable && report.copperReview?.candidate.inspectExitCode===5)return 5;
+    if(report.evidence[1]?.copper?.summary.shortsTruncated)return 5;
     if(report.copperDiff?.comparable && (report.copperDiff.newShorts.length || report.copperDiff.newlyOpened.length))return 5;
     if(report.verification)return chains.verificationExitCode(report.verification);
+    if(report.evidence[0]?.copper?.summary.shortsTruncated&&report.guard?.passed!==false)return 3;
     if(report.evidence[1]?.copper?.unsupported?.length && report.guard?.passed!==false)return 3;
     return report.guard?(report.guard.passed?0:4):{same:0,changed:1,renamed:3}[report.status];
   }

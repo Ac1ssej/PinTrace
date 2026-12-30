@@ -96,6 +96,10 @@ function bridgeDemo() {
 function revisionDemo(mode){
   const base=bridgeDemo();
   if(mode==='cut')return breakTrace(base,false);
+  if(mode==='extend'){
+    const tie={layerId:1,startX:194,startY:170,endX:232,endY:170,width:6,netName:''};
+    return revisionDemo('bridge')+'\n'+JSON.stringify({type:'LINE',id:'tie'})+'||'+JSON.stringify(tie)+'|';
+  }
   if(mode==='bridge'){
     const b={layerId:1,startX:232,startY:212,endX:232,endY:128,width:6,netName:''};
     return base+'\n'+JSON.stringify({type:'LINE',id:'second'})+'||'+JSON.stringify(b)+'|';
