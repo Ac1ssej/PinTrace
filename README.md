@@ -14,6 +14,8 @@
 - **编辑器内操作**　运行 `python pintrace/build-extension.py` 生成 `PinTrace.eext`。在专业版扩展管理中导入后，从关联的原理图或 PCB 使用 PinTrace 菜单。支持冻结、复核、选择问题焊盘和走线、另存报告。[操作与验证范围](pintrace/EDITOR.md)
 - **自动化**　运行 `node pintrace/cli.js joint baseline.contract.json current.net current.epcb2`，或用 MCP 工具 `pintrace_joint_review`。先看顶层 `exitCode`，再查看 `issues` 中的问题来源、引脚和坐标。[接口与判定规则](pintrace/JOINT.md)
 
+在 [X86-PC 实机实验](pintrace/X86-LIVE.md) 中，专业版把一条走线加宽，随后截短另一条走线，再保留加宽并修好断点。引脚分配全程不变。PinTrace 的增量检查和两条目标网络的原生飞线都只在第三步发现断路。原板已有的 11 对疑似接触仍需复核，严格检查四步均未放行。
+
 ## 一分钟复盘 · 两张图都接反了，谁能发现？
 
 下载仓库后直接打开 [pintrace/uart.html](pintrace/uart.html)。先看“同步接反”，再点“保留测试点修复”。最后试试“模拟切断 TX”，观察网表一致、走线断开的区别。

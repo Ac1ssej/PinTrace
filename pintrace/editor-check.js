@@ -18,7 +18,7 @@ async function exercise(host,contract,intent,baseline,renameIntent){
       }
     },
     sys_FileSystem:{
-      openReadFileDialog:async()=>({text:async()=>JSON.stringify(contract)}),
+      openReadFileDialog:async ext=>({text:async()=>ext==='.txt'?intent:JSON.stringify(contract)}),
       saveFile:async data=>saved.push(JSON.parse(await data.text()))
     }
   };
@@ -29,6 +29,8 @@ async function exercise(host,contract,intent,baseline,renameIntent){
   const api=create(wrapped);
   if(baseline){
     await api.freezeBaseline();
+    while(dialogs.length)await dialogs.shift()();
+    await api.freezeFromText();
     while(dialogs.length)await dialogs.shift()();
     // Re-enter from PCB with a future rename on the unchanged baseline.
     intent=renameIntent;
@@ -48,6 +50,7 @@ async function exercise(host,contract,intent,baseline,renameIntent){
     }
   }
   return {info,inputs,selected,frozen:saved.find(s=>s.schema==='pintrace.contract/v1')?.fingerprint,
+    fromText:saved[1]?.fingerprint,
     rename:saved.find(s=>s.allow?.renameNets?.length)?.fingerprint,
     exit:report?.exitCode,summary:report?.summary,contract:report?.contractFingerprint};
 }
@@ -82,7 +85,7 @@ function check(binary,root,entry,dest){
     const prev=cli('session','list').filter(s=>s.status!=='closed');
     const session=cli('open','--path',path.join(dir,'RA6E2.eprj3'),'--headless','true');
     const id=session.sessionId;
-    assert(id&&session.headless&&!prev.some(s=>s.sessionId===id));
+    assert(id&&session.headless&&session.path===path.join(dir,'RA6E2.eprj3')&&!prev.some(s=>s.sessionId===id));
     try{
       const result=cli('invoke','--session',id,'--code-file',code,'--timeout','110000');
       fs.writeFileSync(path.join(dir,'menu-result.json'),JSON.stringify(result,null,2),{flag:'wx'});
@@ -93,6 +96,7 @@ function check(binary,root,entry,dest){
       assert.equal(result.summary.logicalAligned,true);
       if(stage.key==='baseline'){
         assert.equal(result.frozen,contract.fingerprint);
+        assert.equal(result.fromText,contract.fingerprint);
         assert.equal(result.rename,expected.fingerprint);
         console.log('Future rename fingerprint',result.rename);
       }

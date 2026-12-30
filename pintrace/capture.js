@@ -10,9 +10,9 @@ function capture(binary,session,dest,invoke=execFileSync){
   const raw=invoke(binary,['invoke','--session',session,'--code-file',path.join(__dirname,'export.js'),'--timeout','90000'],
       {encoding:'utf8',timeout:100000,maxBuffer:64*1024*1024,windowsHide:true,stdio:['ignore','pipe','pipe']});
   const envelope=JSON.parse(raw.replace(/^\uFEFF/,''));
-  if (envelope?.ok!==true || typeof envelope.value?.net!=='string')
+  if (envelope?.ok!==true || typeof envelope.value?.netURI!=='string')
     throw Error('请检查会话、原理图激活状态和专业版版本，未收到 Protel2 文本');
-  const data=envelope.value.net;
+  const data=decodeURIComponent(envelope.value.netURI);
   const r=compare(data,data);
   fs.writeFileSync(dest,data,{encoding:'utf8',flag:'wx'});
   return {file:dest,nets:r.oldNets,pins:r.oldPins};

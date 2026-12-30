@@ -13,9 +13,10 @@ const api=context.edaEsbuildExportName;
 async function smoke(){
   for(const area of ['sch','pcb']){
     const items=manifest.headerMenus[area].flatMap(menu=>menu.menuItems);
-    assert.deepEqual(items.map(item=>item.registerFn),['freezeBaseline','reviewBoard','exportReport']);
+    assert.deepEqual(items.map(item=>item.registerFn),['freezeBaseline','freezeFromText','reviewBoard','exportReport']);
     for(const item of items)assert.equal(typeof api[item.registerFn],'function');
   }
+  await api.freezeFromText();
   await api.reviewBoard();
   await api.exportReport();
   assert.deepEqual(dialogs,[]);

@@ -1,0 +1,90 @@
+{
+  "schema": "pintrace.x86-live/v1",
+  "contractFingerprint": "cd863325",
+  "netSHA256": "5e1d3e160bde8cf1b3493ff1dea2af359549a9ef5ab829d865bd40c1a304e4da",
+  "comparison": {
+    "schematicNets": 1103,
+    "schematicPins": 5810,
+    "pcbNets": 1103,
+    "pcbPins": 5736,
+    "schematicOnly": 74,
+    "pcbOnly": 0,
+    "nameDifferences": 604
+  },
+  "stages": [
+    {
+      "key": "baseline",
+      "widthMil": 10,
+      "powerEndY": -8556.9246,
+      "ratlines": [
+        0,
+        0
+      ],
+      "change": "NO_NEW_ALERTS",
+      "existing": 11,
+      "newOpens": [],
+      "incrementalCode": 0,
+      "boardCode": 5,
+      "strictCode": 5,
+      "version": "4.1.128",
+      "boardSHA256": "9abe04a1c69404883698c2c743ec58fa5d64f05d12e667b0e1381b68d831c101",
+      "readbackSHA256": "4a534b0f5366c3487985988fe1fd2685d8dd91abf533bbc43de22cf117ecb1dc"
+    },
+    {
+      "key": "planned",
+      "widthMil": 11,
+      "powerEndY": -8556.9246,
+      "ratlines": [
+        0,
+        0
+      ],
+      "change": "NO_NEW_ALERTS",
+      "existing": 11,
+      "newOpens": [],
+      "incrementalCode": 0,
+      "boardCode": 5,
+      "strictCode": 5,
+      "version": "4.1.128",
+      "boardSHA256": "e3e271f5cbdc754812f43b0ddc50d033e1556c76495a697dc69518cd5dcc43fa",
+      "readbackSHA256": "7c3686307b784d7c1fd6391c6a7b95c32f13923b04eb06321f276c0d36f35687"
+    },
+    {
+      "key": "gap",
+      "widthMil": 11,
+      "powerEndY": -8500,
+      "ratlines": [
+        0,
+        1
+      ],
+      "change": "NEW_ALERTS",
+      "existing": 11,
+      "newOpens": [
+        "POWER_LED+"
+      ],
+      "incrementalCode": 5,
+      "boardCode": 5,
+      "strictCode": 5,
+      "version": "4.1.128",
+      "boardSHA256": "6b9c47487e3b195d5473b18f7dd171507dc94030eb4692791738649c2c1b9331",
+      "readbackSHA256": "08be61f21266d24f9f5e5215b154cd43cb4764ee13bf527aab98b5ef01f6602b"
+    },
+    {
+      "key": "repaired",
+      "widthMil": 11,
+      "powerEndY": -8556.9246,
+      "ratlines": [
+        0,
+        0
+      ],
+      "change": "NO_NEW_ALERTS",
+      "existing": 11,
+      "newOpens": [],
+      "incrementalCode": 0,
+      "boardCode": 5,
+      "strictCode": 5,
+      "version": "4.1.128",
+      "boardSHA256": "e43811b3a69e391623f4311c4b5140f7ccb172a1b92431b496100aae87ec71dc",
+      "readbackSHA256": "287ac9fde4aeda6f0569d245685dbbdf02d54c1e06587ad7768705b70965e9af"
+    }
+  ]
+}

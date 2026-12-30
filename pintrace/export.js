@@ -4,6 +4,7 @@ async function run() {
   if (!ready.ok) throw Error('请先激活原理图，等待数据同步完成');
   const file = await eda.sch_ManufactureData.getNetlistFile('PinTrace','Protel2');
   if (!file) throw Error('未获得网表');
-  return {net:await file.text()};
+  // Keep multi-byte text intact even when a host decodes output in chunks.
+  return {netURI:encodeURIComponent(await file.text())};
 }
 return await run();

@@ -5,6 +5,50 @@ const {capture,freeze,review,locations,locate}=require('./editor');
 const {buildDemoScenario}=require('./joint-ui');
 const record=require('./evidence/UART-loop');
 
+test('text and dialog freeze share preview, single-use confirmation and freshness checks',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const menu=fs.readFileSync(require.resolve('./extension/menu'),'utf8');
+  for(const mode of ['dialog','text','noFile','empty','bad','oversize','cancel','stale']){
+    const {eda,state}=fixture('baseline');
+    const errors=[],saved=[],confirmations=[];
+    let input;
+    eda.sys_Dialog={
+      showInformationMessage:message=>errors.push(message),
+      showInputDialog:(...args)=>{input=args.at(-1);},
+      showConfirmationMessage:(message,...args)=>confirmations.push([message,args.at(-1)])
+    };
+    eda.sys_FileSystem={
+      openReadFileDialog:async ext=>{
+        assert.equal(ext,'.txt');
+        if(mode==='noFile')return;
+        return {size:mode==='oversize'?16385:100,text:async()=>mode==='empty'?' ':mode==='bad'?'\ufffd':'\ufeff'+record.intent+'\r\n'};
+      },
+      saveFile:async blob=>saved.push(JSON.parse(await blob.text()))
+    };
+    const api=vm.runInNewContext(menu+'\nPinTraceMenu',{eda,Blob,setTimeout,
+      PinTraceEditor:require('./editor'),IntentCompiler:require('./intent')});
+    if(mode==='dialog'){
+      await api.freezeBaseline();
+      const calls=[input(record.intent),input(record.intent)];
+      assert.equal(confirmations.length,0);
+      await Promise.all(calls);
+    }else await api.freezeFromText();
+    assert.equal(saved.length,0);
+    if(['noFile','empty','bad','oversize'].includes(mode)){
+      assert.equal(confirmations.length,0);
+      assert.equal(errors.length,mode==='noFile'?0:1);
+      continue;
+    }
+    assert.equal(confirmations.length,1);
+    const [preview,confirm]=confirmations[0];
+    assert.ok(preview.includes(state.contract.fingerprint));
+    if(mode==='stale')state.project='elsewhere';
+    await Promise.all([confirm(mode!=='cancel'),confirm(true)]);
+    assert.equal(errors.length,mode==='stale'?1:0);
+    assert.deepEqual(saved,['stale','cancel'].includes(mode)?[]:[state.contract]);
+  }
+});
+
 function fixture(key='swapped'){
   const {contract,schematicText,pcbText}=buildDemoScenario(record,key);
   const docs=pcbText.split(/\n(?=\{"type":"DOCHEAD")/);
