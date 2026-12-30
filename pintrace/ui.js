@@ -124,6 +124,7 @@ function render(rulesOnly=false){
       const path=(c,pin)=>[...c.via,pin].join(' → ')+(c.steps?.length ?
         '（'+c.steps.map(s=>s.from+' → '+s.entry+' → '+s.exit+' → '+s.to).join('，')+'）':'');
       const explain=x=>{
+        if(x.code==='SIGNAL_CHAIN_NET_CHANGED')return [x.pin,x.at+' 处网名不符，期望 '+x.expected+'，实际 '+x.actual];
         if(x.code==='TRACE_TOO_NARROW')return [x.net,'第 '+x.line+' 行 · L'+x.layer+'　实测 '+x.actual+' mil，约定下限 '+x.minimum+' mil'];
         if(x.code==='ADDITION_WRONG_NET')return [x.pin,'只允许接入 '+x.expected+'，实际为 '+(x.actual??'空网')];
         if(x.broken)return [x.pin,'原路径 '+(x.broken.map(c=>path(c,c.to)).join('、')||'无')+

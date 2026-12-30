@@ -111,9 +111,15 @@ const report = JointReview.review(contract, schematicNetText, pcbEpcb2Text);
 
 ---
 
+### 网名与接线分开报告
+
+自扩展 1.0.2 起，先用终点引脚、串联器件顺序和每个器件的进出脚匹配路径，再核对路径上各段网名。仅一侧忘记改名时，联合码仍为 4，报告给出图板网名分歧和未改侧的 `PIN_NET_CHANGED`。真正的换脚或串联器件反接会列出发生变化的路径。
+
+同一路径中间或末段的网名不符时，`SIGNAL_CHAIN_NET_CHANGED` 中的 `pin` 为保护起点，`at` 为该段起始的串联器件出脚。坐标、行号和编辑器选择目标均按 `at` 查找。新旧网名见 `expected` 与 `actual`。
+
 ## 4. 验证记录
 
-- 公开单元测试：`node --test pintrace/joint.test.js`（9/9 通过），覆盖基准空脚、合规加点、同步接反、单侧漂移（原理图单侧/PCB 单侧/空脚误连/空脚缺失/连接脚缺失）、授权改名与最小线宽、实铜故障（受保护与非保护网断路、浮铜短路、焊盘冲突）、证据不足（未布线与 `GRID` 未建模填充）、非法输入抛错以及独立浏览器全局加载一致性。
+- 运行 `node --test pintrace/joint.test.js` 可验证基准空脚、合规加点、同步接反、单侧漂移、串联路径网名与定位、最小线宽、实铜故障、证据不足、非法输入及独立浏览器全局加载一致性。
 - 实机串口复跑（只读 `.local-check/uart-7` + 固定 `contract.json` `f14ded13`）：
   - `baseline` → `exitCode=0, PASS`（`omittedNcPins: ["J1-1", "J1-2"]`）
   - `planned` → `exitCode=0, PASS`（双侧均接受 `ALLOWED_ADD TP1-1=TX`）

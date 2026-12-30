@@ -138,8 +138,9 @@ const PinTraceEditor=(()=>{
         if(!b||!h.id)continue;
         if(h.type==='PAD_NET'&&issue.pin&&Number.isFinite(issue.x)&&Number.isFinite(issue.y)){
           const [,parent,num,local]=JSON.parse(h.id);
-          add({id:parent+local,kind:'pad',parent,num,pin:issue.pin,x:issue.x,y:issue.y,layer:issue.layer,line});
-          pads.set(issue.pin,issue);
+          const pin=issue.at||issue.pin;
+          add({id:parent+local,kind:'pad',parent,num,pin,x:issue.x,y:issue.y,layer:issue.layer,line});
+          pads.set(pin,{...issue,pin});
         }
         if(['LINE','ARC'].includes(h.type)&&[b.startX,b.startY,b.endX,b.endY].every(Number.isFinite)){
           add({id:h.id,kind:'trace',net:b.netName||'',layer:b.layerId,line,

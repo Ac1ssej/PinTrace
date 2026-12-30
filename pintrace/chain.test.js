@@ -74,6 +74,19 @@ test('frozen contract catches downstream swap across series resistors even when 
   assert.ok(res.violations.some(v => v.code === 'SIGNAL_CHAIN_RETARGETED' && v.pin === 'USB1-6'));
 });
 
+test('net names along an unchanged series path remain enforced separately from its topology',()=>{
+  const contract=freezeContract(parse(usbBoard,'base'),{targets:'USB1-5'});
+  for(const [name,at] of [['MCU_USB_DM','R1-2'],['MCU_USB_DM_F','FB1-2']]){
+    const changed=usbBoard.replace('\n'+name+'\n','\nNEW_NET\n');
+    const r=verifyContract(contract,parse(changed,'after'));
+    assert.equal(r.verdict,'FAIL');
+    assert.deepEqual(r.violations.map(v=>[v.code,v.pin,v.at,v.expected,v.actual]),
+      [['SIGNAL_CHAIN_NET_CHANGED','USB1-5',at,name,'NEW_NET']]);
+  }
+  const input=verifyContract(contract,parse(usbBoard.replace('USB_DM_EXT','NEW_IN'),'after'));
+  assert.deepEqual(input.violations.map(v=>v.code),['PIN_NET_CHANGED']);
+});
+
 test('allowed ECO additions and net renames pass while unapproved peer changes fail', () => {
   const base = parse(usbBoard, 'base');
   const contract = freezeContract(base, {

@@ -120,11 +120,15 @@ const JointReview = (() => {
         if (v.unexpected?.length) parts.push(`意外接入 ${v.unexpected.join('、')}`);
         return `${sideLabel}引脚 ${v.pin}（${v.net}）同网成员变化：${parts.join('；')}`;
       }
+      case 'SIGNAL_CHAIN_NET_CHANGED':
+        return `${sideLabel}引脚 ${v.pin} 的串联路径在 ${v.at} 处网名不符，期望 ${v.expected}，实际 ${v.actual}`;
       case 'SIGNAL_CHAIN_RETARGETED':
       case 'SIGNAL_CHAIN_BROKEN': {
-        const broken = (v.broken || []).map(c => c.to).join('、') || '无';
-        const retargeted = (v.retargeted || []).map(e => e.pin).join('、') || '无';
-        return `${sideLabel}引脚 ${v.pin}（${v.net}）串联信号链路异常：断开 ${broken}，改指 ${retargeted}`;
+        const path=(e,end)=>[...(e.steps||[]).flatMap(s=>[s.entry,s.exit]),end].join(' → ');
+        const parts=[];
+        if(v.broken?.length)parts.push('缺少原路径 '+v.broken.map(c=>path(c,c.to)).join('、'));
+        if(v.retargeted?.length)parts.push('出现新路径 '+v.retargeted.map(e=>path(e,e.pin)).join('、'));
+        return `${sideLabel}引脚 ${v.pin}（${v.net}）信号路径变化，${parts.join('，')}`;
       }
       case 'TRACE_TOO_NARROW':
         return `${sideLabel}网络 ${v.net} 第 ${v.line} 行（L${v.layer}）线宽 ${v.actual} mil 小于契约下限 ${v.minimum} mil`;
@@ -174,8 +178,9 @@ const JointReview = (() => {
       side,
       message: violationMessage(sideLabel, v, swapPartners)
     };
-    const padLoc = v.pin ? padLocator(pcbParsed, v.pin) : {};
+    const padLoc = padLocator(pcbParsed, v.at || v.pin);
     if (v.pin) base.pin = v.pin;
+    if (v.at) base.at = v.at;
     if (v.net) base.net = v.net;
     if (v.nets) base.nets = v.nets;
     if (v.expected !== undefined) base.expected = v.expected;

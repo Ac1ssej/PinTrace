@@ -105,6 +105,7 @@ const JointUI = (() => {
   function formatIssueLoc(issue) {
     const parts = [];
     if (issue.pin) parts.push('引脚 ' + issue.pin);
+    if (issue.at) parts.push('定位焊盘 ' + issue.at);
     if (issue.net) parts.push('网络 ' + issue.net);
     if (Array.isArray(issue.nets) && issue.nets.length) parts.push('网络 ' + issue.nets.join(' × '));
     if (issue.expected !== undefined || issue.actual !== undefined) {

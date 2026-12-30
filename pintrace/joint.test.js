@@ -234,6 +234,51 @@ test('Authorized net rename and PCB min-width checks work logically on schematic
   assert.ok(drift.issues.some(i => i.side === 'comparison' && i.code === 'SCH_PCB_NET_NAME_MISMATCH' && i.expected === 'UART_TX' && i.actual === 'TX'));
 });
 
+test('rename drift reports the stale side and names without inventing a changed destination',()=>{
+  const {pcb,net}=baseFixture();
+  const contract=ChainEngine.freezeContract(PinTrace.parse(pcb,'base'),
+    IntentCompiler.contractOptions({intent:'保护 J1，允许将 TX 改名为 DBG_TX，要求物理铜连通'}));
+  const board=pcb.replaceAll('"TX"','"DBG_TX"'),sch=net.replace('TX','DBG_TX');
+  for(const [s,b,sides] of [[net,board,['schematic']],[sch,pcb,['pcb']],[net,pcb,['schematic','pcb']]]){
+    const r=JointReview.review(contract,s,b);
+    assert.equal(r.exitCode,4);
+    assert.equal(r.summary.logicalAligned,sides.length===2);
+    assert.deepEqual(r.issues.filter(i=>i.code==='PIN_NET_CHANGED').map(i=>[i.side,i.pin,i.expected,i.actual]),
+      sides.map(side=>[side,'J1-3','DBG_TX','TX']));
+    assert.ok(!r.issues.some(i=>i.code.startsWith('SIGNAL_CHAIN_')));
+  }
+  assert.equal(JointReview.review(contract,sch,board).exitCode,0);
+  const swapped=sch.replace('J2-1','tmp').replace('J2-2','J2-1').replace('tmp','J2-2');
+  const changed=JointReview.review(contract,swapped,board);
+  assert.equal(changed.exitCode,4);
+  const issue=changed.issues.find(i=>i.pin==='J1-3'&&i.code==='SIGNAL_CHAIN_RETARGETED');
+  assert.match(issue.message,/J2-1.*J2-2/);
+});
+
+test('downstream net drift locates the series exit pad and never asserts a changed endpoint',()=>{
+  const pcb=makeBoard({
+    pads:[['J8-1','BUS_A',100],['R1-1','BUS_A',300],['R1-2','OUT',400],['U5-7','OUT',600]]
+      .map(([pin,net,x])=>({pin,net,x,y:100})),
+    tracks:[{net:'BUS_A',x1:100,y1:100,x2:300,y2:100,w:8},
+      {net:'OUT',x1:400,y1:100,x2:600,y2:100,w:8}]
+  });
+  const contract=ChainEngine.freezeContract(PinTrace.parse(pcb,'base'),{targets:'J8'});
+  const schematic=makeNetlist({BUS_A:['J8-1','R1-1'],OTHER:['R1-2','U5-7']});
+  const board={text:pcb.replaceAll('"OUT"','"OTHER"')};
+  const report=JointReview.review(contract,schematic,board.text);
+  assert.equal(report.exitCode,4);
+  assert.equal(report.summary.logicalAligned,true);
+  assert.deepEqual(report.issues.map(i=>i.side),['schematic','pcb']);
+  for(const issue of report.issues){
+    assert.equal(issue.code,'SIGNAL_CHAIN_NET_CHANGED');
+    assert.deepEqual([issue.pin,issue.at,issue.x,issue.y],['J8-1','R1-2',400,100]);
+    assert.match(issue.message,/R1-2.*OUT.*OTHER/);
+    assert.match(require('./joint-ui').formatIssueLoc(issue),/定位焊盘 R1-2/);
+  }
+  const targets=require('./editor').locations({board},report);
+  assert.deepEqual(targets.map(t=>[t.kind,t.pin]),[['pad','R1-2'],['trace','R1-2']]);
+});
+
 test('Physical copper faults (open on protected or unprotected net, short, pad conflict) return exit 5', () => {
   const { pads, net, contract } = baseFixture();
 

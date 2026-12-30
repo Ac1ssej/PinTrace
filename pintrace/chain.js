@@ -386,20 +386,33 @@ const ChainEngine = (() => {
       // Check multi-hop signal chains (catches downstream swaps across series resistors/beads!)
       if (checks.checkSeriesChains !== false && !spec.isPower && Array.isArray(spec.chains)) {
         const curTrace = tracePin(candidateParsed, pin, { byComp, passThrough }, maxHops, removed ? expNet : null);
-        const pathKey = (pin, path, mapNet) => {
+        // A path is identified by its endpoint and ordered component pins.
+        // Check names separately so a rename cannot look like a reroute.
+        const pathKey = (endpoint, path) => {
           if (path.via.length && path.steps?.length !== path.via.length)
             throw Error('旧契约缺少串联引脚信息，请从改前基准重新冻结契约');
-          return JSON.stringify([pin,path.via,mapNet(path.endNet ?? path.net),
-            path.steps?.map(s=>[s.entry,s.exit,mapNet(s.from),mapNet(s.to)])]);
+          return JSON.stringify([endpoint,path.via,path.steps?.map(s=>[s.entry,s.exit])]);
         };
-        const currentKey = e => pathKey(e.pin, e, n=>n);
-        const expectedKey = c => pathKey(c.to, c, expectedNetName);
-        const curEndPins = new Set(curTrace.endpoints.map(currentKey));
+        const currentKey = e => pathKey(e.pin,e);
+        const expectedKey = c => pathKey(c.to,c);
+        const paths = new Map(curTrace.endpoints.map(e=>[currentKey(e),e]));
         const expEndPins = new Set(spec.chains.map(expectedKey));
+        const reportedExits = new Set();
         const broken = [];
         for (const c of spec.chains) {
-          if (!curEndPins.has(expectedKey(c)) && !removeAllowSet.has(c.to) && !moveAllowMap.has(c.to)) {
-            broken.push(c);
+          const current=paths.get(expectedKey(c));
+          if (!current) {
+            if (!removeAllowSet.has(c.to) && !moveAllowMap.has(c.to)) broken.push(c);
+            continue;
+          }
+          // The anchor net was checked above. Each exit supplies the next
+          // input net, including the last hop to the destination.
+          for (const [i,step] of (c.steps||[]).entries()) {
+            const expected=expectedNetName(step.to),actual=current.steps[i].to;
+            if (actual!==expected && !reportedExits.has(step.exit)) {
+              reportedExits.add(step.exit);
+              violations.push({code:'SIGNAL_CHAIN_NET_CHANGED',pin,at:step.exit,expected,actual});
+            }
           }
         }
         const retargeted = [];
