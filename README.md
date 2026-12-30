@@ -36,6 +36,18 @@
 
 [查看本次实机记录](pintrace/evidence/RA6E2-loop.json) · [复现实机改板与离线回放](#live-loop) · [几何模型、告警与限制](pintrace/VALIDATION.md)
 
+## 原板已经有告警，改板又增加了什么？
+
+打开 [pintrace/index.html](pintrace/index.html)，点击“区分新旧告警”。也可以生成一个只含教学数据的独立 HTML，打开后直接进入这个演示。
+
+```sh
+node pintrace/make-demo.js --revision PinTrace-Review.html
+```
+
+基准板已有一处无网名铜桥。等价分段没有新增接触，严格契约仍因原告警返回 5。切断 TX 会新增一个断网，再试“新增铜桥”，可观察同一对网络上的第二处接触。展开“既有接触”查看原问题在新版中的位置。
+
+比较两份 PCB 时，CLI 和 MCP 的 diff 报告都包含 `copperReview`。其中 `change` 说明断路和疑似接触的增量，`candidate.inspectExitCode` 给出对新版单独执行 inspect 的结果。契约仍由 `verification.verdict` 判定。**NO_NEW_ALERTS 仅说明未检出新增断路或接触，不能作为整板放行依据。** [X86-PC 六例复现及适用范围](pintrace/VALIDATION.md#x86-review)
+
 ## 60 秒试用
 
 下载仓库后双击 [pintrace/index.html](pintrace/index.html)，无需安装软件或启动服务器。先选“线宽低于约定”，点击“定位 TX”查看低于 7 mil 的线段。此例使用手写的 6 mil 教学输入。
@@ -103,6 +115,7 @@ python pintrace/fetch-examples.py
 node pintrace/replay.js .local-check
 node pintrace/local-cuts.js .local-check
 node pintrace/holdout.js .local-check
+node pintrace/x86-review.js .local-check
 node pintrace/cli.js inspect .local-check/PCB1.epcb2
 node pintrace/experiment.js .local-check
 node pintrace/make-demo.js .local-check/PCB1.epcb2 RA6E2-review.html

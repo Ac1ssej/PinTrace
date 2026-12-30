@@ -26,7 +26,7 @@ const TOOLS = [
   },
   {
     name: 'pintrace_diff',
-    description: 'Compare baseline and revised .epcb2 / Protel2 .net files with optional interface protection, allowed additions, or deterministic Chinese/English ECO intent text. Returns logical diff, guard violations, pad-copper conflicts, and physical copper regressions.',
+    description: 'Compare baseline and revised .epcb2 / Protel2 .net files with optional interface protection, allowed additions, or deterministic Chinese/English ECO intent text. For two boards, report.copperReview separates new copper alerts from candidate.inspectExitCode. NO_NEW_ALERTS cannot override existing contacts, contract failures or the tool exitCode.',
     inputSchema: {
       type: 'object',
       properties: {

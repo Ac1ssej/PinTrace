@@ -92,6 +92,23 @@ function bridgeDemo() {
   const line={layerId:1,startX:194,startY:212,endX:194,endY:128,width:6,netName:''};
   return widthDemo(false)+'\n'+JSON.stringify({type:'LINE',id:'bridge'})+'||'+JSON.stringify(line)+'|';
 }
+// Every revision starts with one pre-existing floating TX/RX bridge.
+function revisionDemo(mode){
+  const base=bridgeDemo();
+  if(mode==='cut')return breakTrace(base,false);
+  if(mode==='bridge'){
+    const b={layerId:1,startX:232,startY:212,endX:232,endY:128,width:6,netName:''};
+    return base+'\n'+JSON.stringify({type:'LINE',id:'second'})+'||'+JSON.stringify(b)+'|';
+  }
+  if(mode!=='split')throw Error('未知改板场景');
+  const rows=base.split('\n');
+  const i=rows.findIndex(s=>s.includes('"id":"L14"'));
+  const [header,raw]=rows[i].split('||'),line=JSON.parse(raw.slice(0,-1));
+  const mid=(line.startX+line.endX)/2;
+  rows[i]=header+'||'+JSON.stringify({...line,endX:mid})+'|';
+  rows.push(JSON.stringify({type:'LINE',id:'second'})+'||'+JSON.stringify({...line,startX:mid})+'|');
+  return rows.join('\n');
+}
 function seriesDemo(swap) {
   return ['(\nTX\nJ1-3\nR1-1\n)', '(\nRX\nJ1-4\nR2-1\n)',
     '(\nMCU_TX\nR1-2\n' + (swap ? 'U1-3' : 'U1-2') + '\n)',
@@ -101,4 +118,5 @@ if(typeof module!=='undefined'){
   module.exports=teachingBoard;
   module.exports.widthDemo=widthDemo;
   module.exports.bridgeDemo=bridgeDemo;
+  module.exports.revisionDemo=revisionDemo;
 }

@@ -113,6 +113,36 @@ const PinTrace = (() => {
     }
     return {protect,allow,count:locked.size,accepted,violations,passed:violations.length===0};
   }
+  function inspectionCode(cop){
+    if(!cop)return 0;
+    if(cop.conflicts.length||cop.shorts.length||cop.opens.length)return 5;
+    return (!cop.hasRouting||cop.indeterminate.length||cop.unsupported?.length)?3:0;
+  }
+  // Report the change separately from a full inspection. Neither overrides a contract.
+  function summarizeCopper(a,b,d){
+    const reasons=[];
+    if(!d.comparable)reasons.push(d.reason);
+    if(d.incomparable?.length)reasons.push('topology_changed');
+    for(const [side,c] of [['baseline',a],['candidate',b]]){
+      if(c.unsupported?.length)reasons.push(side+'_unsupported');
+      if(c.indeterminate.length)reasons.push(side+'_indeterminate');
+    }
+    // A previously open net can break again. Pad conflicts and short pairs can overlap.
+    if(b.opens.length>d.newlyOpened.length)reasons.push('unclassified_opens');
+    if(b.conflicts.length)reasons.push('pad_conflicts');
+    const added=d.newShorts.length||d.newlyOpened.length;
+    return {
+      change:added?'NEW_ALERTS':reasons.length?'INDETERMINATE':'NO_NEW_ALERTS',
+      reasons,
+      newShorts:d.comparable?d.newShorts.length:null,
+      existingShorts:d.comparable?d.existingShorts.length:null,
+      removedShorts:d.comparable?d.removedShorts.length:null,
+      newlyOpened:d.comparable?d.newlyOpened.length:null,
+      resolvedOpens:d.comparable?d.resolvedOpens.length:null,
+      candidate:{inspectExitCode:inspectionCode(b),shorts:b.shorts.length,opens:b.opens.length,
+        padConflicts:b.conflicts.length,unsupported:b.unsupported.length,indeterminate:b.indeterminate.length}
+    };
+  }
   function prepare(oldText,newText) {
     const a=parse(oldText,'基准版'), b=parse(newText,'新版');
     const splits=project(a,b), merges=project(b,a);
@@ -168,6 +198,7 @@ const PinTrace = (() => {
     });
     const copperDiff = copperEngine && a.layout?.copper && b.layout?.copper
       ? copperEngine.diffCopper(a.layout.copper, b.layout.copper) : null;
+    if(copperDiff)diff.copperReview=summarizeCopper(a.layout.copper,b.layout.copper,copperDiff);
     const run=(options={})=>{
       if(options.intent===undefined) return {...diff,evidence,copperDiff,guard:inspect(a,b,options)};
       const intentSpec=compiler.compileIntent(options.intent);
@@ -195,8 +226,7 @@ const PinTrace = (() => {
   }
   function inspectFile(parsed,file,limit=Infinity){
     const cop=parsed.layout?.copper;
-    const exitCode=!cop ? 0 : (cop.conflicts.length||cop.shorts.length||cop.opens.length) ? 5 :
-      (!cop.hasRouting||cop.indeterminate.length||cop.unsupported?.length) ? 3 : 0;
+    const exitCode=inspectionCode(cop);
     return {
       file,exitCode,stats:parsed.stats,crdt:parsed.crdt||null,nets:parsed.nets.size,
       connectedPins:parsed.pins.size,unconnectedPins:parsed.unconnected.size,

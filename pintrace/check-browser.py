@@ -59,7 +59,19 @@ with TemporaryDirectory() as work:
     document.querySelector('.versions button').click();
     document.querySelector('.focus-bridge').click();
     check(byId('report').innerText.includes('桥接记录行'),'bridge evidence');
+    document.querySelector('[data-case=revision]').click();
+    for(const [index,open,short] of [[0,0,0],[1,1,0],[2,0,1],[0,0,0]]){
+      document.querySelectorAll('.review-demo button')[index].click();
+      const c=last.copperReview;
+      check(c.existingShorts===1&&c.newlyOpened===open&&c.newShorts===short,'revision delta');
+      check(last.verification.verdict==='FAIL'&&PinTrace.exitCode(last)===5,'strict review');
+      check(document.querySelector('.review-grid').innerText.includes('新版整板 · 有物理告警'),'board status');
+      check(document.querySelector('#report details').innerText.includes('既有接触'),'existing contacts');
+      check(titles[0].innerText.includes('既有铜桥')&&titles[1].innerText.includes(['等价分段','切断 TX','新增铜桥'][index]),'revision titles');
+      check(document.querySelector('#loop summary').textContent.includes('原始快照'),'live title intact');
+    }
     document.querySelector('[data-case=renamegap]').click();
+    check(!document.querySelector('.review-demo'),'clear revision');
     check(last.status==='renamed' && PinTrace.exitCode(last)===5 && last.verification.verdict==='FAIL','rename gap');
     check(last.copperDiff.newlyOpened[0].net==='DBG_TX','rename evidence');
     document.querySelector('[data-case=planned]').click();
