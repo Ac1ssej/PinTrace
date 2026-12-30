@@ -170,7 +170,13 @@ assert.equal(x86.layout.copper.layersUsed.length, 4);
 const summary = x86.layout.copper.summary;
 assert.equal(summary.connectedNets + summary.openNets + summary.indeterminateNets, 1054);
 assert.deepEqual([summary.connectedNets,summary.openNets,summary.copperConflicts,summary.foreignShorts],
-  [1054,0,0,10]);
+  [1054,0,0,12]);
+// Pin the actual primitive pairs. Three witnesses around 61328 are one cluster.
+const pairs = x86.layout.copper.shorts.map(s=>s.lines.slice().sort((a,b)=>a-b).join('/')).sort();
+assert.deepEqual(pairs,[
+  '61319/87633','61319/87634','61324/87877','61326/109136','61326/109137','61326/109138',
+  '61326/109139','61328/83842','61328/108972','61328/108973','61330/89038','61330/89039'
+].sort());
 const suspectLines=[61319,61324,61326,61328,61330];
 assert.deepEqual([...new Set(x86.layout.copper.shorts.flatMap(s=>s.lines).filter(n=>suspectLines.includes(n)))].sort(),suspectLines);
 assert.ok(x86.layout.copper.shorts.every(s=>s.lines.some(n=>suspectLines.includes(n))));

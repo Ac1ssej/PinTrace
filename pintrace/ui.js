@@ -158,6 +158,7 @@ function render(rulesOnly=false){
         byId('summary').textContent='无法判定 · '+unknownCopper.length+' 处铜层信息待核查';
       }
       const reasons={unsupported_fill:'填充图案或轮廓未建模',non_plated_pad:'非镀孔不能证明层间导通',
+        unsupported_arc:'铜层圆弧缺少有效几何信息或超出细分上限',
         unsupported_stroke:'铜层描边未建模',unpoured_pour:'缺少实际铺铜结果',unsupported_pour:'实际铺铜轮廓不完整'};
       section('未覆盖的铜层信息',unknownCopper,x=>[x.pin||x.net||'无网名',
         (reasons[x.reason]||x.reason)+' · '+x.type+' · 第 '+x.line+' 行'],'priority');

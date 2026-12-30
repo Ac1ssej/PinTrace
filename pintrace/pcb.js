@@ -432,6 +432,10 @@ function parseBoard(text, label) {
   }
   for (const { body, line: lno, type } of lineMap.values()) {
     const { startX: x, startY: y, endX: ex, endY: ey, layerId: layer, netName: net, width, angle } = body;
+    if (type === 'ARC' && (![x,y,ex,ey,width,angle].every(Number.isFinite) || width<=0 || !angle)) {
+      unknown('unsupported_arc','ARC',body,lno);
+      continue;
+    }
     if ([x, y, ex, ey, width].every(Number.isFinite) && width > 0) {
       usedCopperLayers.add(layer);
       tracks.push({ x, y, ex, ey, layer, net: net || '', width, line: lno, angle: type === 'ARC' ? angle : 0 });

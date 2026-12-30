@@ -5,23 +5,34 @@ const CopperEngine = (() => {
   const EPS = 1e-6;
   const CONTACT_TOL = 0.05;
   const SHORT_MARGIN = 0.25;
+  const ARC_SAGITTA = 0.01; // mil, below both the contact tolerance and short margin
 
-  function arcPoints(x0, y0, ex, ey, angle) {
+  function arcGeometry(x0, y0, ex, ey, angle) {
     if (!Number.isFinite(angle) || Math.abs(angle) < 1e-4 || Math.abs(angle) >= 359.99) {
-      return [[ex, ey]];
+      return null;
     }
     const dx = ex - x0, dy = ey - y0;
     const chord = Math.hypot(dx, dy);
-    if (chord < 1e-6) return [[ex, ey]];
+    if (chord < 1e-6) return null;
     const rad = angle * Math.PI / 180;
     const half = Math.tan(rad / 2);
-    if (!Number.isFinite(half) || Math.abs(half) < 1e-9) return [[ex, ey]];
+    if (!Number.isFinite(half) || Math.abs(half) < 1e-9) return null;
     const q = 0.5 / half;
     const cx = (x0 + ex) / 2 - dy * q;
     const cy = (y0 + ey) / 2 + dx * q;
     const r = Math.hypot(x0 - cx, y0 - cy);
     const a0 = Math.atan2(y0 - cy, x0 - cx);
-    const steps = Math.max(2, Math.min(24, Math.ceil(Math.abs(angle) / 15)));
+    return {cx,cy,r,a0,rad};
+  }
+
+  function arcPoints(x0,y0,ex,ey,angle) {
+    const arc=arcGeometry(x0,y0,ex,ey,angle);
+    if(!arc)return null;
+    const {cx,cy,r,a0,rad}=arc;
+    // Sagitta = 2 r sin²(step / 4). Never silently cap a coarse approximation.
+    const maxStep = 4 * Math.asin(Math.sqrt(Math.min(1, ARC_SAGITTA / (2*r))));
+    const steps = Math.max(2, Math.ceil(Math.abs(rad) / Math.min(Math.PI/12, maxStep)));
+    if (!Number.isFinite(steps) || steps > 4096) return null;
     const pts = [];
     for (let i = 1; i < steps; i++) {
       const a = a0 + rad * (i / steps);
@@ -33,6 +44,7 @@ const CopperEngine = (() => {
 
   function arcToSegments(x0, y0, ex, ey, angle) {
     const pts = arcPoints(x0, y0, ex, ey, angle);
+    if (!pts) return null;
     const segs = [];
     let px = x0, py = y0;
     for (const [nx, ny] of pts) {
@@ -95,7 +107,9 @@ const CopperEngine = (() => {
         const ang = sub[i + 1], ex = sub[i + 2], ey = sub[i + 3];
         if (!pts.length || ![ang, ex, ey].every(Number.isFinite)) return null;
         const prev = pts[pts.length - 1];
-        for (const p of arcPoints(prev[0], prev[1], ex * scale, ey * scale, ang)) pts.push(p);
+        const arc = arcPoints(prev[0], prev[1], ex * scale, ey * scale, ang);
+        if (!arc) return null;
+        for (const p of arc) pts.push(p);
         i += 4;
         continue;
       }
@@ -169,6 +183,30 @@ const CopperEngine = (() => {
     const d3 = pointToSegDistSq(cx, cy, ax, ay, bx, by);
     const d4 = pointToSegDistSq(dx, dy, ax, ay, bx, by);
     return Math.sqrt(Math.min(d1, d2, d3, d4));
+  }
+
+  // Centerline crossing, or a midpoint of the closest pair for width-only hits.
+  // Resolve equal distances geometrically so reversing either line is harmless.
+  function segmentContact(a,b) {
+    const ax=a.x2-a.x1, ay=a.y2-a.y1, bx=b.x2-b.x1, by=b.y2-b.y1;
+    const dx=b.x1-a.x1, dy=b.y1-a.y1, det=ax*by-ay*bx;
+    if(det!==0){
+      const t=(dx*by-dy*bx)/det, u=(dx*ay-dy*ax)/det;
+      if(t>=0 && t<=1 && u>=0 && u<=1) return [a.x1+t*ax,a.y1+t*ay];
+    }
+    let best=Infinity,x,y;
+    function project(px,py,s,vx,vy){
+      const size=vx*vx+vy*vy;
+      const t=size?Math.min(1,Math.max(0,((px-s.x1)*vx+(py-s.y1)*vy)/size)):0;
+      const qx=s.x1+t*vx, qy=s.y1+t*vy;
+      const d=(qx-px)**2+(qy-py)**2, mx=(px+qx)/2, my=(py+qy)/2;
+      if(d<best || (d===best && (mx<x || (mx===x && my<y)))){
+        best=d; x=mx; y=my;
+      }
+    }
+    project(a.x1,a.y1,b,bx,by); project(a.x2,a.y2,b,bx,by);
+    project(b.x1,b.y1,a,ax,ay); project(b.x2,b.y2,a,ax,ay);
+    return [x,y];
   }
 
   function buildRingIndex(ring) {
@@ -765,7 +803,7 @@ const CopperEngine = (() => {
   // Keep the shape out of serialized reports, which already carry source rows.
   const bridgeShapes=new WeakMap();
   function bridgeShape(nodes,segs,vias,regions){
-    const shapes=[],strokes=new Map();
+    const shapes=[],strokes=new Map(),seenArcs=new Set();
     for(const n of nodes){
       if(n.type==='via'){
         const v=vias[n.idx];
@@ -775,11 +813,30 @@ const CopperEngine = (() => {
         shapes.push([n.kind,n.layers,rings]);
       }else{
         const s=segs[n.idx],dx=s.x2-s.x1,dy=s.y2-s.y1;
+        if(s.arc){
+          // Compare the source circle and angular coverage, not individual chords.
+          const t=s.arc;
+          if(seenArcs.has(t))continue;
+          seenArcs.add(t);
+          const {cx,cy,r,a0,rad}=arcGeometry(t.x,t.y,t.ex,t.ey,t.angle);
+          const key=JSON.stringify(['arc',s.layer,s.width,...[cx,cy,r].map(v=>Number(v.toFixed(7)))]);
+          if(!strokes.has(key))strokes.set(key,[]);
+          const ranges=strokes.get(key);
+          const turn=360e9, unit=turn/(2*Math.PI);
+          const low=Math.min(a0,a0+rad),high=Math.max(a0,a0+rad);
+          const start=(Math.round(low*unit)%turn+turn)%turn;
+          const end=start+Math.round(high*unit)-Math.round(low*unit);
+          ranges.push([start,Math.min(turn,end)]);
+          if(end>turn)ranges.push([0,end-turn]);
+          continue;
+        }
         // Project onto the dominant axis, grouping collinear equal-width segments.
         const vertical=Math.abs(dy)>Math.abs(dx);
-        const [u,v,w]=vertical?[s.y1,s.y2,s.x1]:[s.x1,s.x2,s.y1];
+        const [u,v,w,z]=vertical?[s.y1,s.y2,s.x1,s.x2]:[s.x1,s.x2,s.y1,s.y2];
         const m=u===v?0:(vertical?dx:dy)/(v-u);
-        const key=JSON.stringify([s.kind,s.layer,s.width,vertical,m,w-m*u]);
+        // Always evaluate the intercept at the same endpoint after reversal.
+        const intercept=u<=v?w-m*u:z-m*v;
+        const key=JSON.stringify([s.kind,s.layer,s.width,vertical,m,intercept]);
         if(!strokes.has(key))strokes.set(key,[]);
         strokes.get(key).push([Math.min(u,v),Math.max(u,v)]);
       }
@@ -813,15 +870,20 @@ const CopperEngine = (() => {
     const activeLayers = copperLayers.length ? [...new Set(copperLayers)].sort((a, b) => a - b) : [1, 2];
 
     // Flatten LINE + ARC + POURED spokes into segments
-    const segs = [];
+    const segs = [], unsupported = [...(data.unsupported || [])];
     for (const t of tracks) {
-      const parts = (t.angle && Math.abs(t.angle) >= 1e-4 && Math.abs(t.angle) < 359.99)
+      const parts = t.angle
         ? arcToSegments(t.x, t.y, t.ex, t.ey, t.angle)
         : [[t.x, t.y, t.ex, t.ey]];
+      if (!parts) {
+        unsupported.push({reason:'unsupported_arc',type:'ARC',net:t.net,layer:t.layer,line:t.line});
+        continue;
+      }
       for (const [x1, y1, x2, y2] of parts) {
         const hw = (t.width || 0) / 2;
         segs.push({
           x1, y1, x2, y2, hw, width: t.width || 0,
+          arc: t.angle && !t.net ? t : null,
           layer: t.layer, net: t.net || '', line: t.line, kind: t.angle ? 'arc' : 'line',
           bbox: [Math.min(x1, x2) - hw, Math.min(y1, y2) - hw, Math.max(x1, x2) + hw, Math.max(y1, y2) + hw]
         });
@@ -923,7 +985,10 @@ const CopperEngine = (() => {
     const addShort = (layer, netA, netB, kindA, kindB, lineA, lineB, x, y, extra = null) => {
       if (shortsTruncated) return;
       const pair = netA < netB ? netA + '|' + netB : netB + '|' + netA;
-      const key = layer + '|' + pair + '|' + Math.round(x / 5) + '|' + Math.round(y / 5)
+      const location = kindA==='line' && kindB==='line' && !extra?.floating
+        ? ['cross',Number(x.toFixed(4)),Number(y.toFixed(4))]
+        : [Math.round(x / 5),Math.round(y / 5)];
+      const key = layer + '|' + pair + '|' + location.join('|')
         + (extra?.floating?'|bridge:'+extra.bridge.lines.join(','):'');
       if (seenShorts.has(key)) return;
       if (shorts.length >= 200) { shortsTruncated=true; return; }
@@ -965,8 +1030,7 @@ const CopperEngine = (() => {
           if (s1.net === s2.net) {
             if (d <= s1.hw + s2.hw + CONTACT_TOL) dsu.unite(P + i, P + j);
           } else if (s1.kind !== 'spoke' && s2.kind !== 'spoke' && d < s1.hw + s2.hw - SHORT_MARGIN) {
-            addShort(s1.layer, s1.net, s2.net, s1.kind, s2.kind, s1.line, s2.line,
-              (s1.x1 + s1.x2 + s2.x1 + s2.x2) / 4, (s1.y1 + s1.y2 + s2.y1 + s2.y2) / 4);
+            addShort(s1.layer, s1.net, s2.net, s1.kind, s2.kind, s1.line, s2.line, ...segmentContact(s1,s2));
           }
         }
       }
@@ -1360,10 +1424,8 @@ const CopperEngine = (() => {
             } else {
               const thresh = s1.hw + s2.hw > SHORT_MARGIN ? s1.hw + s2.hw - SHORT_MARGIN : EPS;
               if (d < thresh || (thresh === EPS && d <= EPS)) {
-                recordNamedHit(fi, {
-                  net: s2.net, kind: s2.kind, line: s2.line, layer: s1.layer,
-                  x: (s1.x1 + s1.x2 + s2.x1 + s2.x2) / 4, y: (s1.y1 + s1.y2 + s2.y1 + s2.y2) / 4
-                });
+                const [x,y]=segmentContact(s1,s2);
+                recordNamedHit(fi, {net:s2.net,kind:s2.kind,line:s2.line,layer:s1.layer,x,y});
               }
             }
           }
@@ -1758,7 +1820,7 @@ const CopperEngine = (() => {
       netMembers: nets,
       opens: openNets,
       indeterminate: indeterminateNets,
-      unsupported: data.unsupported || [],
+      unsupported,
       conflicts: copperConflicts,
       shorts
     };
