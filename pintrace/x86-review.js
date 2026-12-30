@@ -43,7 +43,7 @@ function run(dir){
     assert.equal(strict.status,'same');
     assert.deepEqual(d.newlyOpened.map(o=>o.net),opens);
     assert.deepEqual(d.newShorts.map(s=>s.nets.slice().sort()),pairs);
-    assert.equal(d.existingShorts.length,12);
+    assert.equal(d.existingShorts.length,11);
     assert.equal(d.removedShorts.length,0);
     assert.equal(d.resolvedOpens.length,0);
     if(n===6)assert.equal(d.newShorts[0].floating,true);
@@ -51,8 +51,8 @@ function run(dir){
     const c=strict.copperReview;
     assert.equal(c.change,expected?'NEW_ALERTS':'NO_NEW_ALERTS');
     assert.equal(c.candidate.inspectExitCode,5);
-    assert.equal(c.candidate.shorts,12+pairs.length);
-    assert.equal(c.existingShorts,12);
+    assert.equal(c.candidate.shorts,11+pairs.length);
+    assert.equal(c.existingShorts,11);
     assert.deepEqual([exitCode(review()),exitCode(review({protect})),exitCode(strict)],[expected,expected,5]);
     console.log('V'+n,c.change,'diff',expected,'strict',exitCode(strict),'existing',c.existingShorts,JSON.stringify([...opens,...pairs]));
   }

@@ -209,6 +209,94 @@ const CopperEngine = (() => {
     return [x,y];
   }
 
+  // Refine a detected arc/line overlap on its original circle. Keep both roots
+  // when a straight track passes twice through one arc.
+  function arcLineWitnesses(s,l) {
+    const {cx,cy,r}=s.circle;
+    const vx=l.x2-l.x1,vy=l.y2-l.y1,len=Math.hypot(vx,vy);
+    if(!len)return [];
+    const ux=vx/len,uy=vy/len;
+    const t=(cx-l.x1)*ux+(cy-l.y1)*uy;
+    const qx=l.x1+t*ux,qy=l.y1+t*uy;
+    const d=Math.hypot(qx-cx,qy-cy);
+    const out=[];
+    // Every chord spans at most 15 degrees. A radial point is on that
+    // subarc exactly when it lies on the outer side of its chord.
+    const side=(x,y)=>orient(s.x1,s.y1,s.x2,s.y2,x,y);
+    const sign=Math.sign(side(cx,cy));
+    const onArc=(x,y)=>side(x,y)*sign<=EPS;
+    if(d<=r){
+      const offset=Math.sqrt((r-d)*(r+d));
+      for(const h of [-offset,offset]){
+        const x=qx+h*ux,y=qy+h*uy;
+        if(t+h>=-EPS && t+h<=len+EPS && onArc(x,y))out.push({x,y,d:0});
+      }
+      if(out.length)return out;
+    }
+    function radial(x,y){
+      const dist=Math.hypot(x-cx,y-cy);
+      if(dist<EPS)return;
+      const ax=cx+r*(x-cx)/dist,ay=cy+r*(y-cy)/dist;
+      if(onArc(ax,ay))out.push({x:(ax+x)/2,y:(ay+y)/2,d:Math.abs(dist-r)});
+    }
+    if(t>=0 && t<=len)radial(qx,qy);
+    radial(l.x1,l.y1); radial(l.x2,l.y2);
+    for(const [x,y] of [[s.x1,s.y1],[s.x2,s.y2]]){
+      const f=Math.max(0,Math.min(len,(x-l.x1)*ux+(y-l.y1)*uy));
+      const px=l.x1+f*ux,py=l.y1+f*uy;
+      out.push({x:(px+x)/2,y:(py+y)/2,d:Math.hypot(x-px,y-py)});
+    }
+    return out;
+  }
+
+  // Join contact fragments only along a continuous stroke. A spatial radius
+  // alone would swallow a second nearby crossing on another branch.
+  function reportStrokeContacts(hits,segs,addShort){
+    const groups=makeDSU(hits.length),ends=new Map();
+    function index(i,a,b){
+      const s=segs[a],other=segs[b];
+      const dx=s.x2-s.x1,dy=s.y2-s.y1;
+      const direction=s.circle
+        ? ['arc',...[s.circle.cx,s.circle.cy,s.circle.r].map(v=>Number(v.toFixed(5)))]
+        : Math.abs(dx)>=Math.abs(dy)?['x',Number((dy/dx).toFixed(10))]:['y',Number((dx/dy).toFixed(10))];
+      for(const [x,y] of [[s.x1,s.y1],[s.x2,s.y2]]){
+        if(pointToSegDist(x,y,other.x1,other.y1,other.x2,other.y2)>=s.hw+other.hw-SHORT_MARGIN)continue;
+        const key=JSON.stringify([b,s.net,s.width,direction,x,y]);
+        if(ends.has(key))groups.unite(i,ends.get(key));
+        else ends.set(key,i);
+      }
+    }
+    hits.forEach(({a,b},i)=>{ index(i,a,b); index(i,b,a); });
+    const best=new Map(),sources=new Map();
+    hits.forEach(({a,b},i)=>{
+      const root=groups.find(i),pair=[segs[a].line,segs[b].line];
+      if(!sources.has(root))sources.set(root,new Map());
+      sources.get(root).set(pair.join('/'),pair);
+    });
+    function emit(root,s,t,x,y){
+      const pairs=sources.get(root);
+      addShort(s.layer,s.net,t.net,s.kind,t.kind,s.line,t.line,x,y,
+        pairs.size>1?{contactPairs:[...pairs.values()]}:null);
+    }
+    hits.forEach(({a,b,d},i)=>{
+      const s=segs[a],t=segs[b],root=groups.find(i);
+      const points=s.circle?arcLineWitnesses(s,t):t.circle?arcLineWitnesses(t,s):[];
+      if(!points.length){
+        const [x,y]=segmentContact(s,t);
+        points.push({x,y,d});
+      }
+      for(const p of points){
+        const old=best.get(root);
+        if(!old || p.d<old.d || (p.d===old.d && (p.x<old.x || (p.x===old.x && p.y<old.y))))
+          best.set(root,{...p,s,t});
+        if(!p.d)emit(root,s,t,p.x,p.y);
+      }
+    });
+    for(const [root,{s,t,x,y,d}] of best){
+      if(d)emit(root,s,t,x,y);
+    }
+  }
+
   function buildRingIndex(ring) {
     if (ring._idx || ring.circle || ring.pts.length <= 64) return ring._idx;
     const pts = ring.pts, n = pts.length;
@@ -879,11 +967,12 @@ const CopperEngine = (() => {
         unsupported.push({reason:'unsupported_arc',type:'ARC',net:t.net,layer:t.layer,line:t.line});
         continue;
       }
+      const circle=t.angle&&t.net?arcGeometry(t.x,t.y,t.ex,t.ey,t.angle):null;
       for (const [x1, y1, x2, y2] of parts) {
         const hw = (t.width || 0) / 2;
         segs.push({
           x1, y1, x2, y2, hw, width: t.width || 0,
-          arc: t.angle && !t.net ? t : null,
+          arc: t.angle && !t.net ? t : null, circle,
           layer: t.layer, net: t.net || '', line: t.line, kind: t.angle ? 'arc' : 'line',
           bbox: [Math.min(x1, x2) - hw, Math.min(y1, y2) - hw, Math.max(x1, x2) + hw, Math.max(y1, y2) + hw]
         });
@@ -985,7 +1074,8 @@ const CopperEngine = (() => {
     const addShort = (layer, netA, netB, kindA, kindB, lineA, lineB, x, y, extra = null) => {
       if (shortsTruncated) return;
       const pair = netA < netB ? netA + '|' + netB : netB + '|' + netA;
-      const location = kindA==='line' && kindB==='line' && !extra?.floating
+      const location = (kindA==='line' || kindB==='line') && ['line','arc'].includes(kindA) &&
+        ['line','arc'].includes(kindB) && !extra?.floating
         ? ['cross',Number(x.toFixed(4)),Number(y.toFixed(4))]
         : [Math.round(x / 5),Math.round(y / 5)];
       const key = layer + '|' + pair + '|' + location.join('|')
@@ -1009,7 +1099,7 @@ const CopperEngine = (() => {
       !(a[2] + pad < b[0] || b[2] + pad < a[0] || a[3] + pad < b[1] || b[3] + pad < a[1]);
 
     // 1. Segment <-> Segment (same-net union + foreign-net short)
-    const checkedSegPairs = new Set();
+    const checkedSegPairs = new Set(),strokeHits=[];
     for (const arr of segGrid.values()) {
       const len = arr.length;
       if (len < 2) continue;
@@ -1030,11 +1120,15 @@ const CopperEngine = (() => {
           if (s1.net === s2.net) {
             if (d <= s1.hw + s2.hw + CONTACT_TOL) dsu.unite(P + i, P + j);
           } else if (s1.kind !== 'spoke' && s2.kind !== 'spoke' && d < s1.hw + s2.hw - SHORT_MARGIN) {
-            addShort(s1.layer, s1.net, s2.net, s1.kind, s2.kind, s1.line, s2.line, ...segmentContact(s1,s2));
+            if(s1.circle && s2.circle)
+              addShort(s1.layer, s1.net, s2.net, s1.kind, s2.kind, s1.line, s2.line, ...segmentContact(s1,s2));
+            else strokeHits.push({a:i,b:j,d});
           }
         }
       }
     }
+
+    reportStrokeContacts(strokeHits,segs,addShort);
 
     // 2. Pad <-> Segment (same-net union + pad-copper conflict + foreign-net short)
     for (let i = 0; i < P; i++) {

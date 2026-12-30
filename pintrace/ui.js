@@ -36,6 +36,9 @@ function element(parent,tag,text,cls){
   return el;
 }
 let revisionMode='split';
+function contactRows(hit){
+  return hit.contactPairs?.map(pair=>pair.join('/')).join('、') || hit.lines.join('/');
+}
 function showRevision(root,r){
   const c=r.copperReview;
   if(!c)return;
@@ -84,7 +87,7 @@ function showRevision(root,r){
     const details=element(wrap,'details');
     element(details,'summary','核对 '+c.existingShorts+' 处既有接触 · 仍参与严格契约检查');
     for(const x of r.copperDiff.existingShorts.slice(0,100))
-      element(details,'p',x.nets.join(' × ')+'　L'+x.layer+' · ('+x.x+', '+x.y+') mil · 新版行 '+x.lines.join('/')+
+      element(details,'p',x.nets.join(' × ')+'　L'+x.layer+' · ('+x.x+', '+x.y+') mil · 新版行 '+contactRows(x)+
         (x.floating?' · 桥接记录行 '+x.bridge.lines.join('/') : ''),'meta');
     if(c.existingShorts>100)element(details,'p','仅显示前 100 项，完整记录见导出 JSON。');
   }
@@ -209,7 +212,7 @@ function render(rulesOnly=false){
       x.islands.map((items,i)=>'第 '+(i+1)+' 组　'+items.map(p=>p.pin).join('、')).join('\n')],'priority');
     if(shownShorts.length)section(comparable?'新版新增疑似异网接触':'新版疑似异网接触 · 缺少可比基准',shownShorts,x=>[x.nets.join(' × '),
       (x.floating?'无网名铜桥 · 桥接记录行 '+x.bridge.lines.join('/')+' · ':'')+
-      'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+x.lines.join('/')],'priority');
+      'L'+x.layer+' · ('+x.x+', '+x.y+') mil · 行 '+contactRows(x)],'priority');
     section('空网焊盘接触 · 需核对封装及设计意图',conflicts.filter(p=>!p.net),p=>[p.pin,
       (p.possibleNetTie?'可能为封装内跨网桥接。':'')+p.copperHits.map(h=>
         (h.pin||h.kind)+' · '+h.net+' · L'+h.layer+' · 行 '+h.line).join('，')],'priority');

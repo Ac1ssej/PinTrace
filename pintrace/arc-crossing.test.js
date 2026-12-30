@@ -10,21 +10,21 @@ const {arcToSegments}=require('./copper');
 const rec=(type,id,body)=>JSON.stringify({type,id})+'||'+JSON.stringify(body)+'|';
 const track=(id,netName,startX,startY,endX,endY,angle=0,layerId=1)=>
   rec(angle?'ARC':'LINE',id,{layerId,startX,startY,endX,endY,width:6,netName,...(angle?{angle}:{})});
-function synthetic(){
+function synthetic(txY=0,rxY=100,right=1500){
   const rows=[rec('DOCHEAD','',{docType:'FOOTPRINT',uuid:'header'})];
-  for(const [num,y] of [['3',0],['4',100]])rows.push(rec('PAD','p'+num,
+  for(const [num,y] of [['3',txY],['4',rxY]])rows.push(rec('PAD','p'+num,
     {num,layerId:1,centerX:0,centerY:y,defaultPad:{padType:'RECT',width:12,height:12,radius:0}}));
   rows.push(rec('DOCHEAD','',{docType:'PCB',uuid:'judge'}));
   for(const [layerId,layerType] of [[1,'TOP'],[2,'BOTTOM']])
     rows.push(rec('LAYER',JSON.stringify(['LAYER',layerId]),{layerId,layerType,use:true}));
-  for(const [ref,x] of [['J1',100],['J2',1500]]){
+  for(const [ref,x] of [['J1',100],['J2',right]]){
     rows.push(rec('COMPONENT',ref,{x,y:0,angle:0,layerId:1}));
     for(const [key,value] of [['Designator',ref],['Footprint','header']])
       rows.push(rec('ATTR',ref+key,{parentId:ref,key,value}));
     for(const [num,padNet] of [['3','TX'],['4','RX']])
       rows.push(rec('PAD_NET',JSON.stringify(['PAD_NET',ref,num,'p'+num]),{padNet}));
   }
-  rows.push(track('tx','TX',100,0,1500,0),track('rx','RX',100,100,1500,100));
+  rows.push(track('tx','TX',100,txY,right,txY),track('rx','RX',100,rxY,right,rxY));
   return rows.join('\n');
 }
 const clean=synthetic();
@@ -104,11 +104,35 @@ test('Two intersections sharing the same endpoint average keep distinct witnesse
   delta(board(old),board(old,track('close','RX',602,-20,602,100)),[[600],[602],[]]);
 });
 test('Splitting a named crossing or reversing an oblique bridge preserves the old alert',()=>{
-  for(const y of [0,40])delta(board(old),board(track('a','RX',600,-20,600,y),
+  for(const y of [-4,0,4,8,40])delta(board(old),board(track('a','RX',600,-20,600,y),
     track('b','RX',600,y,600,100)),[[600],[],[]]);
   const a=board(track('a','',130,-5,147,110)),b=board(track('b','',147,110,130,-5));
   const review=prepare(a,b);
   assert.equal(exitCode(review()),0);
   assert.equal(review().copperReview.existingShorts,1);
   assert.equal(exitCode(review({intent})),5);
+});
+test('One continuous width contact survives multiple splits near a crossing without hiding a new branch',()=>{
+  const split=board(track('a','RX',600,-20,600,-3),track('b','RX',600,4,600,-3),
+    track('c','RX',600,4,600,100));
+  delta(board(old),split,[[600],[],[]]);
+  delta(split,board(old),[[600],[],[]]);
+  delta(split,split+'\n'+track('near','RX',620,-20,620,100),[[600],[620],[]]);
+});
+test('A named grazing arc reports one stable contact across asymmetric subdivisions',()=>{
+  const line=(id,startX,startY,endX,endY,angle)=>rec(angle?'ARC':'LINE',id,
+    {layerId:1,netName:angle?'TX':'RX',width:10,startX,startY,endX,endY,angle});
+  const build=(y,...tracks)=>[...synthetic(100,y,500).split('\n').slice(0,-2),line('rx',100,y,500,y),...tracks].join('\n');
+  const full=line('a',100,100,500,100,-120);
+  const split=[line('b',100,100,221.013831,201.542661,-40),line('c',221.013831,201.542661,500,100,-80)];
+  for(const y of [224,210]){
+    const r=prepare(build(y,full),build(y,...split))();
+    const n=y===224?1:2;
+    assert.equal(exitCode(r),0);
+    assert.equal(r.copperReview.candidate.opens,0);
+    assert.equal(r.copperReview.existingShorts,n);
+    assert.equal(r.copperReview.removedShorts,0);
+    assert.equal(r.copperReview.newShorts,0);
+    if(n===1)assert.deepEqual(r.copperDiff.existingShorts.map(h=>[h.x,h.y]),[[300,219.735]]);
+  }
 });
