@@ -11,7 +11,7 @@
 **先用改前版本冻结约定，改版后沿用同一份契约。** 原理图与 PCB 相互一致，只能说明这两个版本对得上。两个文件也可能一起偏离原来的接口约定。
 
 - **离线试用**　下载仓库并打开 [联合复核页面](pintrace/joint.html)。依次选“加测试点”“同步接反”“保留修复”，再试单侧漂移或切断 TX。也可导入自己的契约 JSON、当前 Protel2 网表和当前 PCB。
-- **编辑器内操作**　运行 `python pintrace/build-extension.py` 生成 `PinTrace.eext`。在专业版扩展管理中导入后，从关联的原理图或 PCB 使用 PinTrace 菜单。支持冻结、复核、选择问题焊盘和走线、另存报告。[操作与验证范围](pintrace/EDITOR.md)
+- **编辑器内操作**　运行 `python pintrace/build-extension.py` 生成 `PinTrace.eext`。在专业版扩展管理中导入后，从关联的原理图或 PCB 使用 PinTrace 菜单。建议选择 **从约定文本冻结**，读取 UTF-8 文本，核对并保存契约。改板后可复核、定位焊盘和走线、另存报告。[桌面实测及操作说明](pintrace/EDITOR.md)
 - **自动化**　运行 `node pintrace/cli.js joint baseline.contract.json current.net current.epcb2`，或用 MCP 工具 `pintrace_joint_review`。先看顶层 `exitCode`，再查看 `issues` 中的问题来源、引脚和坐标。[接口与判定规则](pintrace/JOINT.md)
 
 ## 两个专业版实机实验

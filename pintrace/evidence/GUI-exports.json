@@ -1,0 +1,37 @@
+{
+  "schema": "pintrace.desktop-exports/v1",
+  "editorVersion": "4.1.128",
+  "extension": {
+    "version": "1.0.3",
+    "enabled": true,
+    "topMenu": false
+  },
+  "externalInteractions": false,
+  "packageSHA256": "1d1ae31f8f33c4f8fd61473b06bfad089a24c1f3de6d491cd52a10b7afb7850f",
+  "contractSHA256": "0ba9bb5696a0e93e06009fe834a1d68d46477b238a087b0071dac2695072cc25",
+  "scope": "exports-only",
+  "contract": "f14ded13",
+  "stages": [
+    {
+      "stage": "baseline",
+      "exitCode": 0,
+      "logicalAligned": true,
+      "swaps": 0,
+      "sha256": "3439eaa528b0a2bac52e55702c22d49f20a653cfff3f65940f32137477dc24fc"
+    },
+    {
+      "stage": "swapped",
+      "exitCode": 4,
+      "logicalAligned": true,
+      "swaps": 1,
+      "sha256": "b34e43a961b694d742b6896c953f509f041e031f7ac617416f2f9711da485cf8"
+    },
+    {
+      "stage": "repaired",
+      "exitCode": 0,
+      "logicalAligned": true,
+      "swaps": 0,
+      "sha256": "c603e9180b729a939e29be5b82d1d570d5170df88fabe57137a98267533042ca"
+    }
+  ]
+}
