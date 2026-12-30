@@ -5,7 +5,37 @@ const assert=require('node:assert/strict'),path=require('node:path');
 const {verificationExitCode}=require('./chain');
 const {replay}=require('./uart-live');
 function check(root){
-  return compareReports(root,replay(root));
+  const record=replay(root);
+  const rows=compareReports(root,record);
+  const options={encoding:'utf8',windowsHide:true,timeout:20000};
+  const cases=record.stages.map(stage=>[stage.key,stage.key,stage.exit]);
+  cases.push(['planned','baseline',4],['swapped','planned',4]);
+  const requests=cases.map(([sch,pcb],i)=>({
+    jsonrpc:'2.0',method:'tools/call',id:i+1,params:{name:'pintrace_joint_review',arguments:{
+      contractPath:path.resolve(root,'contract.json'),schematicPath:path.resolve(root,sch+'.net'),
+      boardPath:path.resolve(root,pcb,'pcb/PCB2.epcb2')
+    }}
+  }));
+  const rpc=spawnSync(process.execPath,[path.join(__dirname,'mcp.js')],{...options,
+    input:requests.map(r=>JSON.stringify(r)).join('\n')+'\n'});
+  assert.equal(rpc.status,0,rpc.error?.message||rpc.stderr);
+  const responses=rpc.stdout.trim().split('\n').map(s=>JSON.parse(s));
+  assert.equal(responses.length,requests.length);
+  for(const [i,req] of requests.entries()){
+    const [sch,pcb,exit]=cases[i];
+    const cli=spawnSync(process.execPath,[path.join(__dirname,'cli.js'),'joint',
+      ...Object.values(req.params.arguments)],options);
+    assert.equal(cli.status,exit,cli.error?.message||cli.stderr);
+    const report=JSON.parse(cli.stdout);
+    assert.equal(responses[i].id,req.id);
+    assert.equal(responses[i].result.isError,false);
+    assert.deepEqual(JSON.parse(responses[i].result.content[0].text),report);
+    assert.equal(report.contractFingerprint,record.contractFingerprint);
+    assert.equal(report.exitCode,exit);
+    assert.equal(report.summary.logicalAligned,sch===pcb);
+    rows.push({key:'joint '+sch+'/'+pcb,cli:exit,mcpVerdict:report.verdict,identical:true});
+  }
+  return rows;
 }
 function compareReports(root,record){
   const contractPath=path.resolve(root,'contract.json');

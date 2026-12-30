@@ -34,6 +34,7 @@ try {
       '  node pintrace/cli.js trace <板文件|网表> --target USB1,J1 [--hops 3]',
       '  node pintrace/cli.js freeze <基准板|网表> (--target USB1 [--allow TP1-1=TX] | --intent "...") [--require-copper] [--out contract.json]',
       '  node pintrace/cli.js verify <契约.json> <候选板|网表>',
+      '  node pintrace/cli.js joint <历史契约.json> <当前原理图.net> <当前板.epcb2>',
       '  node pintrace/cli.js intent "<中文或英文改板保护规则>"',
       '  node pintrace/cli.js mcp [--config]'
     ].join('\n'));
@@ -45,6 +46,12 @@ try {
     } else {
       mcp.startStdio();
     }
+  } else if (argv[0] === 'joint') {
+    if(argv.length!==4) throw Error('用法: node pintrace/cli.js joint <历史契约.json> <当前原理图.net> <当前板.epcb2>');
+    const [contract,schematic,pcb]=argv.slice(1).map(file=>fs.readFileSync(file,'utf8'));
+    const report=require('./joint').review(JSON.parse(contract),schematic,pcb);
+    console.log(JSON.stringify(report,null,2));
+    process.exitCode=report.exitCode;
   } else if (argv[0] === 'inspect') {
     const file = argv[1];
     if (!file || argv.length!==2) throw Error('用法: node cli.js inspect <板文件.epcb2|网表.net>');

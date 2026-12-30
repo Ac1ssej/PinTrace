@@ -21,6 +21,11 @@ jobs:
         run: node --test pintrace/tests.js pintrace/*.test.js
       - name: Exercise MCP over stdio
         run: node pintrace/agent-check.js
+      - name: Build and check EasyEDA Pro menu exports
+        run: |
+          python3 pintrace/build-extension.py
+          python3 -m zipfile -e PinTrace.eext /tmp/pintrace-menu
+          node pintrace/check-extension.js /tmp/pintrace-menu
       - name: Verify CLI subcommands (diff, intent, trace, freeze, verify, mcp --config)
         run: |
           node pintrace/cli.js pintrace/examples/base.net pintrace/examples/planned.net --protect J1 --allow TP1-1=TX > /dev/null

@@ -95,6 +95,20 @@ const TOOLS = [
     }
   },
   {
+    name: 'pintrace_joint_review',
+    description: 'Review a current Protel2 schematic and EasyEDA Pro PCB against each other and a previously frozen contract. Read exitCode and issues even when the two design files agree.',
+    inputSchema: {
+      type:'object',
+      properties:{
+        contractPath:{type:'string',description:'Historical PinTrace contract JSON file'},
+        schematicPath:{type:'string',description:'Current schematic Protel2 .net export'},
+        boardPath:{type:'string',description:'Current .epcb2 board'}
+      },
+      additionalProperties:false,
+      required:['contractPath','schematicPath','boardPath']
+    }
+  },
+  {
     name: 'pintrace_cross_check_project',
     description: 'Open a disposable EasyEDA Pro .eprj3 project copy in a dedicated headless lceda-pro CLI session, export schematic Protel2 netlist, cross-check against .epcb2, and close the headless session.',
     inputSchema: {
@@ -117,6 +131,10 @@ function readText(filePath, label) {
 }
 
 function callTool(name, args = {}) {
+  if(name==='pintrace_joint_review'){
+    return require('./joint').review(JSON.parse(readText(args.contractPath,'contractPath')),
+      readText(args.schematicPath,'schematicPath'),readText(args.boardPath,'boardPath'));
+  }
   if (name === 'pintrace_inspect') {
     const raw = readText(args.path, 'path');
     const parsed = parse(raw, path.basename(args.path));

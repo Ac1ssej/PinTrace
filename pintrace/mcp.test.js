@@ -7,11 +7,12 @@ const { TOOLS, callTool, handleMessage, startStdio } = require('./mcp');
 
 const ex = name => path.join(__dirname, 'examples', name + '.net');
 
-test('MCP initialize and tools/list expose all 7 PinTrace tools', () => {
+test('MCP initialize and tools/list expose all 8 PinTrace tools', () => {
   const init = handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
   assert.equal(init.result.serverInfo.name, 'pintrace');
   const list = handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   assert.equal(list.result.tools.length, TOOLS.length);
+  assert.ok(list.result.tools.some(t => t.name === 'pintrace_joint_review'));
   assert.ok(list.result.tools.some(t => t.name === 'pintrace_verify_contract'));
   assert.ok(list.result.tools.some(t => t.name === 'pintrace_inspect'));
 });

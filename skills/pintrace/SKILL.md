@@ -29,6 +29,8 @@ node pintrace/cli.js freeze pintrace/examples/base.net --intent "$rule" --out ba
 
 ## 修改后验证
 
+有改前契约、当前原理图 Protel2 网表和当前 PCB 时，优先用 `node pintrace/cli.js joint baseline.contract.json current.net current.epcb2`。保留原契约，按顶层 exitCode 判断。5 表示铜故障，4 表示图板分歧或契约违规，3 表示证据不足，2 表示输入或运行错误，0 仅表示当前检查范围通过。即使 summary.logicalAligned 为 true，也要核对两侧是否同时偏离改前约定。报告 issues[].side、引脚和网络，注明原理图问题借用的是 PCB 坐标。
+
 ```powershell
 node pintrace/cli.js verify baseline.contract.json pintrace/examples/planned.net
 node pintrace/cli.js verify baseline.contract.json pintrace/examples/mixed.net
@@ -43,5 +45,6 @@ verify 返回 0 表示契约范围通过，2 表示输入或运行错误，3 表
 用 `node pintrace/mcp.js --config` 获取本机 stdio 配置。
 
 - `pintrace_inspect`、`pintrace_diff`、`pintrace_trace_chains` 用于检查、比较和追踪。
+- `pintrace_joint_review` 接收 contractPath、schematicPath、boardPath，返回完整联合报告。MCP 调用成功只表示取得报告。
 - `pintrace_compile_intent` 用于预览，`pintrace_freeze_contract` 返回契约，可用 outPath 写新 JSON。用 `pintrace_verify_contract` 核验候选，传入 contract 或 contractPath 其中之一。
 - `pintrace_cross_check_project` 需要宿主环境变量 PINTRACE_EDA_BINARY 指向客户端绝对路径。向工具传入 projectPath、sheetPath、boardPath、netOutPath，可选 protect。只在专用工程副本上执行，会启动并关闭独立客户端会话，创建新网表，客户端可能更新副本元数据。

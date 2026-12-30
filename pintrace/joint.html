@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>PinTrace · 原理图与 PCB 联合复核</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --ink:#162e32;--muted:#506663;--bg:#f4f5ef;--card:#ffffff;--line:#d4ddd7;
+  --brand:#102f30;--accent:#145d51;--accent-soft:#e8f2ee;
+  --ok-bg:#153d39;--ok-ink:#c6ef83;--ok-sub:#cde0d8;
+  --fail-bg:#fff1e8;--fail-line:#eabfa2;--fail-ink:#983314;--fail-sub:#72493b;
+  --warn-bg:#fff9e4;--warn-line:#e4d08c;--warn-ink:#6b520f;--warn-sub:#6c5c2d;
+  --idle-bg:#eef3f0;--idle-line:#cbd7d0;--idle-ink:#244440;--idle-sub:#526965;
+}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+header{background:var(--brand);color:#fff}
+nav,main{width:min(1060px,92%);margin:auto}
+nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 0}
+.brand{display:flex;align-items:center;gap:10px;font:700 20px Consolas,monospace}
+.brand i{font-style:normal;color:#c3ea70}
+.brand small{font:500 12px system-ui,"Microsoft YaHei",sans-serif;color:#b9d4cb;letter-spacing:.4px}
+.nav-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font:12px Consolas,monospace;color:#b9d4cb}
+.nav-meta a{color:#e2f5ed;text-decoration:none;border-bottom:1px solid #4e7d75}
+main{padding:18px 0 36px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.intro h1{margin:0;font-size:clamp(22px,3.2vw,30px);line-height:1.25;letter-spacing:-.4px}
+.intro p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+button,.file-btn{
+  font:inherit;font-size:14px;font-weight:600;cursor:pointer;
+  background:#fff;color:var(--ink);border:1px solid #c3cfc8;border-radius:8px;padding:7px 13px;
+  transition:border-color .15s,background .15s;
+}
+button:hover,.file-btn:hover{border-color:var(--accent)}
+button:focus-visible,.file-btn:focus-within,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed=true],.btn-primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.btn-cut{color:#8a3d1c;border-color:#dfb7a0}
+.btn-cut[aria-pressed=true]{background:#8f3c18;border-color:#8f3c18;color:#fff}
+.demo-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:14px 0 12px}
+.scenarios{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.scenarios .tag{font-size:12px;font-weight:700;color:var(--muted);margin-right:2px}
+.scenarios button{padding:6px 11px;font-size:13px}
+.banner{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:14px 18px;border-radius:12px;margin:10px 0 12px;border:1px solid transparent;
+}
+.banner.pass{background:var(--ok-bg);color:#fff}
+.banner.pass b{color:var(--ok-ink)}
+.banner.pass p{color:var(--ok-sub)}
+.banner.fail{background:var(--fail-bg);border-color:var(--fail-line);color:var(--fail-ink)}
+.banner.fail p{color:var(--fail-sub)}
+.banner.indeterminate{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
+.banner.indeterminate p{color:var(--warn-sub)}
+.banner.idle{background:var(--idle-bg);border-color:var(--idle-line);color:var(--idle-ink)}
+.banner.idle p{color:var(--idle-sub)}
+.banner>div{flex:1;min-width:210px}
+.banner b{display:block;font-size:20px;line-height:1.3}
+.banner p{margin:4px 0 0;font-size:13px;overflow-wrap:anywhere}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 15px;min-width:0}
+.card.ok{border-left:4px solid #1e7c64}
+.card.risk{border-left:4px solid #b54524;background:#fffaf6}
+.card.warn{border-left:4px solid #c2931e;background:#fffdf4}
+.card .kicker{font-size:12px;color:var(--muted);font-weight:600}
+.card b{display:block;font-size:16px;margin:3px 0}
+.card small{display:block;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.local-panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:12px 0}
+.local-panel p{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.slot-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.slot{border:1px solid #d7e0da;background:#f9fbf9;border-radius:10px;padding:11px 12px;min-width:0}
+.slot-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.slot-head b{font-size:14px}
+.file-btn{font-size:12px;padding:4px 9px;position:relative;overflow:hidden;font-weight:600}
+.file-btn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.slot-meta{font:12px Consolas,monospace;color:var(--muted);margin-top:6px;overflow-wrap:anywhere}
+.slot textarea{
+  width:100%;height:110px;margin-top:8px;padding:8px;resize:vertical;
+  border:1px solid #cfd9d2;border-radius:6px;background:#fff;
+  font:12px/1.45 Consolas,monospace;color:var(--ink);
+}
+.slot details{margin-top:6px}
+.slot summary{cursor:pointer;font-size:12px;color:#355954}
+.local-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}
+.local-hint{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:12px;min-width:0}
+.panel.priority{border-left:5px solid #b54524}
+.panel.warn{border-left:5px solid #c2931e}
+.panel.ok{border-left:5px solid #1e7c64}
+.panel h2{margin:0 0 8px;font-size:16px}
+.issue{border-top:1px solid #e6ebe7;padding:10px 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:start}
+.issue:first-of-type{border-top:none;padding-top:2px}
+.badge{
+  display:inline-block;font:700 11px Consolas,monospace;padding:3px 7px;border-radius:5px;white-space:nowrap;
+}
+.badge.comparison{background:#fceae2;color:#993214}
+.badge.schematic{background:#e7effb;color:#1d4d8f}
+.badge.pcb{background:#f7ead8;color:#82420d}
+.badge.indet{background:#f6efc8;color:#6c520d}
+.badge.ok{background:#e4f4ed;color:#145d51}
+.issue-body{min-width:0;overflow-wrap:anywhere}
+.issue-title{font-weight:600;font-size:14px}
+.issue-meta{margin-top:3px;font:12px Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}
+.kv-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.kv{background:#f2f5f2;border-radius:5px;padding:3px 8px;font:12px Consolas,monospace;color:#274440;overflow-wrap:anywhere}
+.proof summary{cursor:pointer;font-size:13px;font-weight:600;color:#28554d}
+.proof pre{
+  margin:10px 0 0;padding:12px;background:#10272a;color:#dcf3ec;border-radius:8px;
+  font:12px/1.45 Consolas,monospace;overflow:auto;max-height:320px;
+}
+footer{margin-top:22px;padding-top:12px;border-top:1px solid #d7e0da;font-size:13px;color:var(--muted)}
+@media(max-width:760px){
+  .cards,.slot-grid{grid-template-columns:1fr}
+  .demo-bar{align-items:stretch}
+  .scenarios{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+  .scenarios button{white-space:nowrap}
+  .banner b{font-size:18px}
+  .issue{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<header>
+  <nav>
+    <div class="brand"><i>⌁</i><span>PinTrace</span><small>原理图 + PCB 联合复核</small></div>
+    <div class="nav-meta">
+      <a href="index.html">板级复核 ↗</a>
+      <a href="uart.html">串口复盘 ↗</a>
+      <span>离线运行 · 不操作编辑器</span>
+    </div>
+  </nav>
+</header>
+<main>
+  <section class="row intro">
+    <div>
+      <h1>原理图、PCB 与改前契约，三方联合复核</h1>
+      <p>核对当前 Protel2 网表与 .epcb2 板图是否一致，并各自对照改前冻结契约；仅校验逻辑与实铜模型。</p>
+    </div>
+    <div class="actions">
+      <button type="button" id="toggleLocal" aria-expanded="false">导入本地三件套</button>
+      <button type="button" id="downloadJson" disabled>导出 JSON ↓</button>
+    </div>
+  </section>
+
+  <section class="demo-bar" aria-label="演示场景切换">
+    <div class="scenarios" id="scenarioTabs">
+      <span class="tag">UART 演示</span>
+      <button type="button" data-scenario="baseline">01 冻结基准</button>
+      <button type="button" data-scenario="planned">02 加测试点</button>
+      <button type="button" data-scenario="swapped">03 同步接反</button>
+      <button type="button" data-scenario="repaired">04 保留修复</button>
+      <button type="button" data-scenario="drift">05 单侧漂移</button>
+    </div>
+    <button type="button" id="cutTxBtn" class="btn-cut" aria-pressed="false">模拟切断 TX</button>
+  </section>
+
+  <section id="localPanel" class="local-panel" hidden>
+    <p>选择或粘贴本机三份文件（均仅在浏览器本地内存解析，不上传网络）。任意一项改为本地输入后，需补齐全部三项本地文件，避免与演示数据混用。</p>
+    <div class="slot-grid">
+      <div class="slot" data-slot="contract">
+        <div class="slot-head">
+          <b>01 冻结契约 (.json)</b>
+          <label class="file-btn">选择文件<input type="file" id="fileContract" accept=".json,application/json" aria-label="选择契约 JSON 文件"></label>
+        </div>
+        <div class="slot-meta" id="metaContract">当前：演示契约</div>
+        <details><summary>粘贴或查看文本</summary><textarea id="textContract" spellcheck="false" aria-label="契约 JSON 文本"></textarea></details>
+      </div>
+      <div class="slot" data-slot="schematic">
+        <div class="slot-head">
+          <b>02 原理图网表 (.net)</b>
+          <label class="file-btn">选择文件<input type="file" id="fileSchematic" accept=".net,text/plain" aria-label="选择 Protel2 网表文件"></label>
+        </div>
+        <div class="slot-meta" id="metaSchematic">当前：演示网表</div>
+        <details><summary>粘贴或查看文本</summary><textarea id="textSchematic" spellcheck="false" aria-label="Protel2 原理图网表文本"></textarea></details>
+      </div>
+      <div class="slot" data-slot="pcb">
+        <div class="slot-head">
+          <b>03 PCB 板文件 (.epcb2)</b>
+          <label class="file-btn">选择文件<input type="file" id="filePcb" accept=".epcb2,text/plain" aria-label="选择 .epcb2 板文件"></label>
+        </div>
+        <div class="slot-meta" id="metaPcb">当前：演示板图</div>
+        <details><summary>粘贴或查看文本</summary><textarea id="textPcb" spellcheck="false" aria-label="PCB .epcb2 文本"></textarea></details>
+      </div>
+    </div>
+    <div class="local-bar">
+      <span class="local-hint" id="localHint" aria-live="polite">正在展示公开 UART 演示快照；上传或编辑任意一栏将自动切换为本地模式并清除旧结论。</span>
+      <div class="actions">
+        <button type="button" id="clearLocal">清空本地并切回演示</button>
+        <button type="button" id="runLocal" class="btn-primary">执行本地联合复核</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="banner" class="banner idle" aria-live="polite">
+    <div>
+      <b id="bannerTitle">正在初始化…</b>
+      <p id="bannerDesc"></p>
+    </div>
+  </section>
+
+  <section id="cards" class="cards" aria-label="三方核验摘要"></section>
+  <section id="report" aria-live="polite"></section>
+
+  <footer>
+    离线网页仅在本机浏览器运行 <code>JointReview.review</code>，不连接也不操作任何 EDA 编辑器。公开 UART 演示基于实测焊盘中心和走线构建 10 mil 简化接触模型，其原生 DRC 与飞线为历史留档值；本地导入模式不运行原生 DRC，结果不能替代嘉立创专业版 DRC/ERC 或实物测试。
+  </footer>
+</main>
+<script src="copper.js"></script>
+<script src="pcb.js"></script>
+<script src="chain.js"></script>
+<script src="intent.js"></script>
+<script src="engine.js"></script>
+<script src="evidence/UART-loop.js"></script>
+<script src="uart-model.js"></script>
+<script src="joint.js"></script>
+<script src="joint-ui.js"></script>
+</body>
+</html>

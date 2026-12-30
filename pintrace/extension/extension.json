@@ -1,0 +1,74 @@
+{
+  "name": "pintrace",
+  "uuid": "f0cb089489324c6e94d5ac2c08989171",
+  "displayName": "PinTrace",
+  "description": "按改前契约联合复核原理图和 PCB，定位问题焊盘与走线",
+  "version": "1.0.0",
+  "publisher": "Ac1ssej",
+  "engines": {
+    "eda": "^4.1.128"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ac1ssej/PinTrace"
+  },
+  "categories": "Other",
+  "keywords": [
+    "Tool",
+    "PCB"
+  ],
+  "homepage": "https://github.com/Ac1ssej/PinTrace",
+  "bugs": "https://github.com/Ac1ssej/PinTrace/issues",
+  "activationEvents": {},
+  "entry": "./dist/index",
+  "dependentExtensions": {},
+  "headerMenus": {
+    "pcb": [
+      {
+        "id": "pintrace_pcb",
+        "title": "PinTrace",
+        "menuItems": [
+          {
+            "id": "pintrace_pcb_0",
+            "title": "冻结改前契约",
+            "registerFn": "freezeBaseline"
+          },
+          {
+            "id": "pintrace_pcb_1",
+            "title": "联合复核与定位",
+            "registerFn": "reviewBoard"
+          },
+          {
+            "id": "pintrace_pcb_2",
+            "title": "导出联合报告",
+            "registerFn": "exportReport"
+          }
+        ]
+      }
+    ],
+    "sch": [
+      {
+        "id": "pintrace_sch",
+        "title": "PinTrace",
+        "menuItems": [
+          {
+            "id": "pintrace_sch_0",
+            "title": "冻结改前契约",
+            "registerFn": "freezeBaseline"
+          },
+          {
+            "id": "pintrace_sch_1",
+            "title": "联合复核与定位",
+            "registerFn": "reviewBoard"
+          },
+          {
+            "id": "pintrace_sch_2",
+            "title": "导出联合报告",
+            "registerFn": "exportReport"
+          }
+        ]
+      }
+    ]
+  }
+}

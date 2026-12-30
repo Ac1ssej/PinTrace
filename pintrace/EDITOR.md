@@ -1,0 +1,45 @@
+# 在嘉立创 EDA 专业版内联合复核
+
+从原理图或 PCB 发起检查。扩展会切换到同一块板关联的图页和 PCB，最后停留在 PCB。它读取当前工程，改变活动文档、视口和选中状态。扩展不调用改线、导入变更或保存工程接口。契约和报告由用户另存。
+
+## 安装和操作
+
+在仓库根目录用 Python 3 运行 `python pintrace/build-extension.py`。默认生成 `PinTrace.eext`，文件已存在时会中止，可在命令后指定新文件名。构建仅使用标准库。菜单清单和入口格式参考 [EasyEDA Pro 扩展 SDK](https://github.com/easyeda/pro-api-sdk)。
+
+1. 在专业版扩展管理中导入本地 `.eext` 并启用。先在工程副本里试用。清单声明适用于 `^4.1.128`，测试客户端为 4.1.128。
+2. **改板前**，在关联的图页或 PCB 中打开 PinTrace → 冻结改前契约。输入例如 `保护 J1，允许在 TX 上新增 TP1-1，要求物理铜连通`。核对规则、引脚数和指纹，确认后另存。基准有图板差异、可见铜故障或证据不足时无法冻结。指纹用于识别对应的快照，不能证明其来源或生成时间。
+3. **改板后**，选择 PinTrace → 联合复核与定位，选回改前契约。查看结论和前三条明细。出现可定位对象时，输入编号，程序会再次检查工程、网表和 PCB，导航并核对选中列表。每页最多六个对象，有下一页时输入 0 翻页。定位其他对象请再次执行复核。
+4. 选择 PinTrace → 导出联合报告，再选原契约。该操作重新读取当前设计并导出完整 [JSON 报告](JOINT.md)。如果中途又改过文件，导出内容对应最新复核。遇到无法识别的图元、缺少封装或快照变化，请查明原因后重试。仍需另行运行原生 ERC / DRC。
+
+### 如何解释定位
+
+- 原理图采用 Protel2 网表。原理图问题按引脚对应到 PCB，无法定位到原理图导线。不存在的焊盘没有可选对象。
+- 使用[板文档源码](https://prodocs.lceda.cn/cn/api/reference/pro-api.sys_filemanager.getdocumentsource.html)与工程内的[封装源码](https://prodocs.lceda.cn/cn/api/reference/pro-api.lib_footprint.getdocumentsource.html)。若器件未显式指定封装，读取实时元件的封装关联。编辑器报告行号属于组装后的内存快照，可能不同于落盘文件。用位号、层、网络和坐标交叉确认。
+- 菜单列出问题对应的焊盘、可识别的 LINE / ARC，以及端点落在该焊盘中心 0.05 mil 以内的同层同网走线。后者用于跟踪信号方向，单凭相邻关系不能断言走线有错。边缘接入、铺铜和缺失图元可能没有可选走线。视口以走线端点中点为中心，弧线可能有部分超出视野。
+- [导航](https://prodocs.lceda.cn/cn/api/reference/pro-api.pcb_document.navigatetoregion.html)成功后还会按图元 ID 回读核对。引脚匹配要求位号下的焊盘号和坐标唯一。读取和选择之间没有事务锁，操作时请勿同时修改工程。
+
+## 验证记录和复现
+
+2026-12-30，在 Windows、Node.js 24.17.0、专业版 4.1.128 对 [UART 实验](UART.md) 的四个独立副本执行下列测试。每个阶段都读取同一份旧契约 `f14ded13`。基准还从编辑器重新冻结一次，指纹相同。
+
+| 阶段 | 图板逻辑 | PCB 单独检查码 | 联合码 | 选中回读 |
+|---|---|---:|---:|---|
+| 基准 | 一致 | 0 | 0 | 无需定位 |
+| TX 加 TP1-1 | 一致 | 0 | 0 | 无需定位 |
+| 同步接反 | 一致 | 0 | 4 | J1-3 (400,400)、J1-4 (400,500)、底层 RX 和顶层 TX，四次各选中一个不同 ID |
+| 保留测试点修复 | 一致 | 0 | 0 | 无需定位 |
+
+**实测边界**　`editor-check.js` 读取解包后的菜单入口，用专用无界面会话执行。工程关联、原理图同步与导出、板图与封装读取、导航、选择和选中回读都由客户端完成。弹窗、文件选择和另存用内存适配器代答。未在用户的图形界面安装扩展或手工点击菜单，未重新运行原生 DRC。离线页面只复算文件。
+
+先按 [UART.md](UART.md) 生成四个阶段的本地实验目录，将下例的 `$uart` 指向它，`$eda` 指向客户端可执行文件。测试程序只适用于该实验，包含实验图页 ID，输入的解包脚本应由本仓库构建。每次选用新的输出目录。
+
+```powershell
+python pintrace/build-extension.py
+python -m zipfile -e PinTrace.eext .local-check/editor-package
+node pintrace/check-extension.js .local-check/editor-package
+node pintrace/editor-check.js "$eda" "$uart" .local-check/editor-package/dist/index.js .local-check/editor-run
+node pintrace/uart-check.js "$uart"
+python pintrace/check-joint-browser.py "$uart"
+```
+
+每个阶段的 `menu-result.json` 留在副本内。不要将整个工程、真实器件库或包含私有网名的诊断报告上传到公开仓库。

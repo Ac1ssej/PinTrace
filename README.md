@@ -6,6 +6,14 @@
 
 面向硬件开发者、板卡评审人员和 AI 改板流程。工具生态赛道，开发过程有 AI 辅助。运行时不依赖模型、云端账号或付费 API。浏览器比较在本地进行。CLI 联动依赖嘉立创专业版。
 
+## 联合复核 · 在专业版或本地使用
+
+**先用改前版本冻结约定，改版后沿用同一份契约。** 原理图与 PCB 相互一致，只能说明这两个版本对得上。两个文件也可能一起偏离原来的接口约定。
+
+- **离线试用**　下载仓库并打开 [联合复核页面](pintrace/joint.html)。依次选“加测试点”“同步接反”“保留修复”，再试单侧漂移或切断 TX。也可导入自己的契约 JSON、当前 Protel2 网表和当前 PCB。
+- **编辑器内操作**　运行 `python pintrace/build-extension.py` 生成 `PinTrace.eext`。在专业版扩展管理中导入后，从关联的原理图或 PCB 使用 PinTrace 菜单。支持冻结、复核、选择问题焊盘和走线、另存报告。[操作与验证范围](pintrace/EDITOR.md)
+- **自动化**　运行 `node pintrace/cli.js joint baseline.contract.json current.net current.epcb2`，或用 MCP 工具 `pintrace_joint_review`。先看顶层 `exitCode`，再查看 `issues` 中的问题来源、引脚和坐标。[接口与判定规则](pintrace/JOINT.md)
+
 ## 一分钟复盘 · 两张图都接反了，谁能发现？
 
 下载仓库后直接打开 [pintrace/uart.html](pintrace/uart.html)。先看“同步接反”，再点“保留测试点修复”。最后试试“模拟切断 TX”，观察网表一致、走线断开的区别。
